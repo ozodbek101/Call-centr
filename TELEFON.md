@@ -56,6 +56,9 @@ bot mijozga o'zi xabar yuboradi.
 - Sozlash: `../Proekt/.env` da `TELEGRAM_BOT_TOKEN`. Bot Sado server bilan birga ishga tushadi.
 - Menejerga xabar: `TELEGRAM_CHAT_ID` ga menejer (yoki guruh) chat ID sini yozing.
 - Onlayn to'lov: `CLICK_*` yoki `PAYME_*` qiymatlari.
+- Tasdiqlanmagan buyurtmalar: botga kirmagan mijozga darhol SMS ketadi (Eskiz.uz sozlangan bo'lsa),
+  1 soatdan keyin mijozga eslatma (bot yoki SMS), 24 soatdan keyin menejerga «mijoz bilan bog'laning» xabari.
+  Vaqtlar: `ESLATMA_DAQIQA`, `MENEJER_ESLATMA_SOAT`. SMS: `ESKIZ_EMAIL`, `ESKIZ_PAROL`, `ESKIZ_FROM`.
 - Botni o'chirish: `TELEGRAM_BOT=0`.
 - Bitta token bilan faqat bitta server ishlashi mumkin: ikkinchisi ishga tushsa, Telegram xato beradi.
 

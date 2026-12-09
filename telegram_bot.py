@@ -25,10 +25,14 @@ from dotenv import dotenv_values
 
 import db
 import services
+import sms
 
 log = logging.getLogger("voice-call-center.telegram")
 
 KUZATISH_S = 15  # CRM'dagi o'zgarishlar shuncha soniyada bir tekshiriladi
+ESLATMA_DAQIQA = int(os.getenv("ESLATMA_DAQIQA", "60"))         # tasdiqlanmagan buyurtma haqida mijozga eslatma
+MENEJER_SOAT = int(os.getenv("MENEJER_ESLATMA_SOAT", "24"))     # shundan keyin ham tasdiqlanmasa, menejerga xabar
+ESLATMA_CHEGARA_SOAT = 72                                       # bundan eski buyurtmalar uchun eslatma yuborilmaydi
 
 HOLAT_MATNI = {
     "yangi": "🆕 qabul qilindi, tasdiqlashingiz kutilmoqda",
@@ -80,6 +84,12 @@ def jadvallarni_yarat() -> None:
                 sotuv_id INTEGER,
                 yangilangan TEXT
             );
+            CREATE TABLE IF NOT EXISTS buyurtma_eslatmalar (
+                sotuv_id INTEGER NOT NULL,
+                tur TEXT NOT NULL,
+                vaqt TEXT NOT NULL,
+                PRIMARY KEY (sotuv_id, tur)
+            );
             CREATE TABLE IF NOT EXISTS telegram_kuzatuv (
                 sotuv_id INTEGER PRIMARY KEY,
                 chat_id INTEGER NOT NULL,
@@ -119,6 +129,25 @@ def _kuzatuv(sotuv_id: int) -> dict | None:
     with db.ulanish() as c:
         r = c.execute("SELECT * FROM telegram_kuzatuv WHERE sotuv_id = ?", (sotuv_id,)).fetchone()
         return dict(r) if r else None
+
+
+def _eslatildi(sotuv_id: int, tur: str) -> bool:
+    with db.ulanish() as c:
+        return bool(c.execute("SELECT 1 FROM buyurtma_eslatmalar WHERE sotuv_id = ? AND tur = ?", (sotuv_id, tur)).fetchone())
+
+
+def _eslatma_saqla(sotuv_id: int, tur: str) -> None:
+    with db.ulanish() as c:
+        c.execute("INSERT OR IGNORE INTO buyurtma_eslatmalar VALUES (?, ?, ?)", (sotuv_id, tur, db.hozir()))
+
+
+def _yoshi_daqiqa(b: dict) -> float:
+    """Buyurtma qancha daqiqa oldin yaratilgan (CRM mahalliy vaqtda yozadi)."""
+    try:
+        yaratilgan = datetime.strptime(str(b["yaratilgan_vaqt"])[:19].replace("T", " "), "%Y-%m-%d %H:%M:%S")
+    except (KeyError, ValueError):
+        return 0.0
+    return (datetime.now() - yaratilgan).total_seconds() / 60
 
 
 # --- CRM ---------------------------------------------------------------------
@@ -500,6 +529,56 @@ class Bot:
                 await self.tekshir()
             except Exception:
                 log.exception("Telegram: buyurtmalarni kuzatishda xato")
+            try:
+                await self.eslatmalar()
+            except Exception:
+                log.exception("Telegram: eslatmalarni yuborishda xato")
+
+    def _bot_havolasi(self) -> str:
+        nom = services.TELEGRAM_BOT.get("username", "")
+        return f"https://t.me/{nom}" if nom else ""
+
+    async def eslatmalar(self) -> None:
+        """Tasdiqlanmagan ("yangi") buyurtmalar: SMS havola, keyin eslatma, oxiri menejerga xabar."""
+        with _crm().get_conn() as c:
+            yangilar = [dict(r) for r in c.execute("SELECT * FROM sotuvlar WHERE holat = 'yangi'")]
+        if not yangilar:
+            return
+        with db.ulanish() as c:
+            ulangan = {_raqam(r["telefon"]): dict(r) for r in c.execute("SELECT * FROM telegram_mijozlar WHERE telefon != ''")}
+        kompaniya = db.sozlamalarni_ol().get("kompaniya_nomi") or "Do'kon"
+        havola = self._bot_havolasi()
+        for b in yangilar:
+            yosh = _yoshi_daqiqa(b)
+            if yosh > ESLATMA_CHEGARA_SOAT * 60:
+                continue
+            m = ulangan.get(_raqam(b["mijoz_telefoni"]))
+            # 1. Botga hali kirmagan mijozga darhol SMS: havolani bosib, buyurtmani tasdiqlaydi
+            if not m and havola and sms.yoqilganmi() and not _eslatildi(b["id"], "sms"):
+                _eslatma_saqla(b["id"], "sms")
+                if yosh >= ESLATMA_DAQIQA:
+                    _eslatma_saqla(b["id"], "eslatma")  # server o'chiq turgan bo'lsa: ikkita SMS birdan ketmasin
+                await sms.yubor(
+                    b["mijoz_telefoni"],
+                    f"{kompaniya}: buyurtmangiz #{b['id']} qabul qilindi. Manzil va to'lovni kiritish uchun: {havola}",
+                )
+            # 2. Bir soatdan keyin ham tasdiqlanmagan bo'lsa, eslatamiz
+            if yosh >= ESLATMA_DAQIQA and not _eslatildi(b["id"], "eslatma"):
+                _eslatma_saqla(b["id"], "eslatma")
+                if m and m["qadam"] in ("", "karta"):
+                    await self.karta(m["chat_id"], b["id"], "⏰ Buyurtmangiz hali tasdiqlanmadi. Iltimos, ma'lumotlarni tekshirib tasdiqlang:")
+                elif not m and havola and sms.yoqilganmi():
+                    await sms.yubor(
+                        b["mijoz_telefoni"],
+                        f"{kompaniya}: buyurtmangiz #{b['id']} hali tasdiqlanmadi. Tasdiqlash uchun: {havola}",
+                    )
+                log.info("Telegram: buyurtma #%s bo'yicha mijozga eslatma (%s)", b["id"], "bot" if m else "sms" if sms.yoqilganmi() else "kanal yo'q")
+            # 3. Uzoq vaqt tasdiqlanmasa, menejer o'zi qo'ng'iroq qilsin
+            if yosh >= MENEJER_SOAT * 60 and self.admin_chat and not _eslatildi(b["id"], "menejer"):
+                _eslatma_saqla(b["id"], "menejer")
+                await self.admin(
+                    f"⏰ <b>Buyurtma {int(yosh // 60)} soatdan beri tasdiqlanmagan.</b> Mijoz bilan bog'laning:\n\n" + _karta(b)
+                )
 
     async def tekshir(self) -> None:
         with db.ulanish() as c:
