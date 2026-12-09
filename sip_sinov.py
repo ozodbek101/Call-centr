@@ -8,6 +8,7 @@ Faqat lokal tarmoqda sinov uchun: autentifikatsiya yo'q. Ishlab chiqarishda Aste
        SINOV_SIP_PORT=5060  — SIP porti (UDP)
 
 Qo'llab-quvvatlanadi: REGISTER, OPTIONS, INVITE (PCMU/PCMA, 8 kHz), ACK, BYE, CANCEL.
+Chiquvchi qo'ng'iroq (qongiroq_qil): server ro'yxatdan o'tgan telefonga o'zi INVITE yuboradi.
 """
 
 from __future__ import annotations
@@ -124,7 +125,8 @@ def _mening_ip(manzil: str) -> str:
 
 
 # Veb-panel uchun: server yoqilganmi, telefon oxirgi marta qachon va qayerdan yozdi
-_HOLAT: dict = {"yoqilgan": False, "telefon_ip": "", "oxirgi_aloqa": 0.0, "royxatda": 0.0}
+_HOLAT: dict = {"yoqilgan": False, "telefon_ip": "", "oxirgi_aloqa": 0.0, "royxatda": 0.0, "kontakt": "", "addr": None}
+_SERVER: "SipServer | None" = None
 
 
 def holat() -> dict:
@@ -199,6 +201,7 @@ class SipServer(asyncio.DatagramProtocol):
         self.transport: asyncio.DatagramTransport | None = None
         self.qongiroqlar: dict[str, SipQongiroq] = {}
         self.javoblar: dict[str, bytes] = {}  # INVITE qayta kelsa, o'sha 200 OK qayta yuboriladi
+        self.chiquvchi: dict[str, asyncio.Queue] = {}  # o'zimiz yuborgan INVITE larga javoblar (Call-ID bo'yicha)
 
     def connection_made(self, transport) -> None:
         self.transport = transport
@@ -209,8 +212,14 @@ class SipServer(asyncio.DatagramProtocol):
         except Exception:
             return
         _HOLAT["telefon_ip"], _HOLAT["oxirgi_aloqa"] = addr[0], time.time()
-        if not matn.strip() or matn.startswith("SIP/2.0"):
-            return  # keep-alive yoki javob (BYE ga 200 OK)
+        if matn.startswith("SIP/2.0"):
+            bosh, sarlavhalar, tana = _tahlil(matn)
+            navbat = self.chiquvchi.get(_bitta(sarlavhalar, "call-id"))
+            if navbat and "INVITE" in _bitta(sarlavhalar, "cseq").upper():
+                navbat.put_nowait((int(bosh.split(" ")[1]), sarlavhalar, tana))
+            return  # boshqa javoblar (BYE ga 200 OK) kerak emas
+        if not matn.strip():
+            return  # keep-alive
         try:
             self._sorov(matn, addr)
         except Exception:
@@ -259,6 +268,8 @@ class SipServer(asyncio.DatagramProtocol):
             if not _HOLAT["royxatda"] or time.time() - _HOLAT["royxatda"] > 600:
                 log.info("Sinov SIP: telefon ulandi (%s)", addr[0])
             _HOLAT["royxatda"] = time.time()
+            uri = re.sub(r"^.*<([^>]+)>.*$", r"\1", kontakt).split(";")[0] if kontakt and kontakt != "*" else ""
+            _HOLAT["kontakt"], _HOLAT["addr"] = uri or f"sip:{addr[0]}:{addr[1]}", addr
         elif usul == "OPTIONS":
             self._javob(addr, "200 OK", sarlavhalar, to_tag=_tag())
         elif usul == "INVITE":
@@ -366,6 +377,105 @@ class SipServer(asyncio.DatagramProtocol):
             for k in [k for k in self.javoblar if k.startswith(f"{call_id}|")]:
                 self.javoblar.pop(k, None)
 
+    async def qongiroq_qil(self, raqam: str, chiquvchi: dict | None = None, kutish: float = 35.0) -> tuple[str, int | None]:
+        """Ro'yxatdan o'tgan telefonga qo'ng'iroq qiladi (sinov: mijoz raqami o'rniga shu telefon jiringlaydi).
+
+        Natija: ("javob_berildi" | "javobsiz" | "band" | "rad_etildi" | "telefon_yoq" | "xato", qongiroq_id).
+        Javob berilsa, suhbat tugaguncha kutadi.
+        """
+        addr, kontakt = _HOLAT["addr"], _HOLAT["kontakt"]
+        if not addr or not _HOLAT["royxatda"] or time.time() - _HOLAT["royxatda"] > 600:
+            return "telefon_yoq", None
+        loop = asyncio.get_running_loop()
+        call_id, from_tag, branch = f"{_tag()}@sado", _tag(), f"z9hG4bK{_tag()}"
+        mening_ip = _mening_ip(addr[0])
+        q = SipQongiroq(self, call_id, raqam, PT_PCMU, None, {})
+        q.chiquvchi = chiquvchi or {}
+        db.qongiroq_belgila(q.id, yonalish="chiquvchi")
+        for port in random.sample(RTP_PORTLAR, len(RTP_PORTLAR)):
+            try:
+                q.rtp_transport, _ = await loop.create_datagram_endpoint(lambda: _Rtp(q), local_addr=("0.0.0.0", port))
+                break
+            except OSError:
+                continue
+        if q.rtp_transport is None:
+            db.qongiroq_tugat(q.id)
+            return "xato", q.id
+        port = q.rtp_transport.get_extra_info("sockname")[1]
+        sdp = (
+            f"v=0\r\no=Sado {int(time.time())} 1 IN IP4 {mening_ip}\r\ns=Sado\r\nc=IN IP4 {mening_ip}\r\nt=0 0\r\n"
+            f"m=audio {port} RTP/AVP 0 8\r\na=rtpmap:0 PCMU/8000\r\na=rtpmap:8 PCMA/8000\r\na=ptime:20\r\na=sendrecv\r\n"
+        )
+        biz = f"<sip:sado@{mening_ip}:{SIP_PORT}>;tag={from_tag}"
+        ular = f"<{kontakt}>"
+        def sorov(usul: str, cseq: int, qoshimcha: list[str], tana: str = "", br: str = branch) -> bytes:
+            return "\r\n".join([
+                f"{usul} {kontakt} SIP/2.0",
+                f"Via: SIP/2.0/UDP {mening_ip}:{SIP_PORT};branch={br};rport",
+                "Max-Forwards: 70",
+                f"From: {biz}", f"To: {ular}", f"Call-ID: {call_id}", f"CSeq: {cseq} {usul}",
+                f"Contact: <sip:sado@{mening_ip}:{SIP_PORT}>", *qoshimcha,
+                f"Content-Length: {len(tana.encode())}", "", tana,
+            ]).encode()
+        invite = sorov("INVITE", 1, ["Content-Type: application/sdp", "User-Agent: Sado-sinov"], sdp)
+        navbat: asyncio.Queue = asyncio.Queue()
+        self.chiquvchi[call_id] = navbat
+        log.info("Sinov SIP: chiquvchi qo'ng'iroq #%d (%s)", q.id, (chiquvchi or {}).get("maqsad", "qo'lda"))
+        tayyor = asyncio.create_task(q.tayyorla())  # telefon jiringlayotganda AI salomni tayyorlaydi
+        try:
+            self.transport.sendto(invite, addr)
+            oxiri, qayta = loop.time() + kutish, loop.time() + 0.5
+            javob = None
+            while loop.time() < oxiri:
+                try:
+                    kod, sarlavhalar, tana = await asyncio.wait_for(navbat.get(), 0.5)
+                except asyncio.TimeoutError:
+                    if javob is None and loop.time() >= qayta:  # UDP: javob kelmasa INVITE qayta yuboriladi
+                        self.transport.sendto(invite, addr)
+                        qayta = loop.time() + 2
+                    continue
+                javob = kod
+                if kod >= 200:
+                    break
+            to = _bitta(sarlavhalar, "to") if javob else ""
+            if javob is None or javob < 200:  # javob berilmadi: CANCEL
+                self.transport.sendto(sorov("CANCEL", 1, []), addr)
+                natija = "javobsiz"
+            elif javob >= 300:
+                self.transport.sendto(sorov("ACK", 1, [], br=branch).replace(f"To: {ular}".encode(), f"To: {to}".encode()), addr)
+                natija = "band" if javob in (486, 600) else "rad_etildi" if javob in (603, 487) else "xato"
+            else:
+                natija = "javob_berildi"
+            if natija != "javob_berildi":
+                log.info("Sinov SIP: chiquvchi qo'ng'iroq #%d — %s (%s)", q.id, natija, javob)
+                tayyor.cancel()
+                for suhbat in q._live_suhbatlar:
+                    await suhbat.yopish()
+                q.rtp_transport.close()
+                db.qongiroq_tugat(q.id)
+                return natija, q.id
+            # 200 OK: ACK, telefonning SDP si bo'yicha ovoz manzili va kodek
+            kontakt_javob = re.sub(r"^.*<([^>]+)>.*$", r"\1", _bitta(sarlavhalar, "contact")) or kontakt
+            ack = sorov("ACK", 1, [], br=f"z9hG4bK{_tag()}").replace(f"To: {ular}".encode(), f"To: {to}".encode())
+            self.transport.sendto(ack.replace(f"ACK {kontakt} ".encode(), f"ACK {kontakt_javob} ".encode()), addr)
+            ip = re.search(r"^c=IN IP4 (\S+)", tana, re.M)
+            media = re.search(r"^m=audio (\d+) RTP/\S+ ([\d ]+)", tana, re.M)
+            if media and media.group(2).split()[0] == "8":
+                q.pt = PT_PCMA
+            q.rtp_manzil = (ip.group(1), int(media.group(1))) if ip and media else None
+            # bye_yubor() kiruvchi qo'ng'iroq uchun yozilgan: "to" — bizning tomon, "from" — telefon
+            q.invite = {"addr": addr, "from": to, "to": biz, "contact": kontakt_javob, "mening_ip": mening_ip}
+            self.qongiroqlar[call_id] = q
+            await tayyor
+            log.info("Sinov SIP: chiquvchi qo'ng'iroq #%d ga javob berildi", q.id)
+            await q.yurit()
+            return natija, q.id
+        finally:
+            self.chiquvchi.pop(call_id, None)
+            self.qongiroqlar.pop(call_id, None)
+            if q.rtp_transport:
+                q.rtp_transport.close()
+
     def bye_yubor(self, q: SipQongiroq) -> None:
         """AI qo'ng'iroqni tugatdi: telefonga BYE yuboriladi."""
         i = q.invite
@@ -392,10 +502,23 @@ async def ishga_tushir() -> asyncio.DatagramTransport | None:
     if os.getenv("SINOV_SIP", "0") != "1":
         return None
     try:
-        transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(SipServer, local_addr=("0.0.0.0", SIP_PORT))
+        transport, protokol = await asyncio.get_running_loop().create_datagram_endpoint(SipServer, local_addr=("0.0.0.0", SIP_PORT))
     except OSError as e:
         log.warning("Sinov SIP server ishga tushmadi (UDP %d): %s", SIP_PORT, e)
         return None
+    global _SERVER
+    _SERVER = protokol
     _HOLAT["yoqilgan"] = True
     log.info("Sinov SIP server: Zoiper'da server manzili %s:%d (faqat shu Wi-Fi tarmog'ida)", lokal_ip(), SIP_PORT)
     return transport
+
+
+def telefon_tayyormi() -> bool:
+    """Sinov telefoni (Zoiper) ro'yxatdan o'tganmi: chiquvchi qo'ng'iroq qilish mumkinmi."""
+    return bool(_SERVER and _HOLAT["addr"] and _HOLAT["royxatda"] and time.time() - _HOLAT["royxatda"] < 600)
+
+
+async def qongiroq_qil(raqam: str, chiquvchi: dict | None = None) -> tuple[str, int | None]:
+    if not _SERVER:
+        return "telefon_yoq", None
+    return await _SERVER.qongiroq_qil(raqam, chiquvchi)

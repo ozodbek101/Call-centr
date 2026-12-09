@@ -126,6 +126,16 @@ def _crm_papkani_top() -> Path | None:
     return None
 
 
+def crm_vaqti(qiymat):
+    """CRM vaqtni UTC da yozadi (SQLite CURRENT_TIMESTAMP): uni kompyuterning mahalliy vaqtiga o'giradi."""
+    from datetime import datetime, timezone
+    try:
+        utc = datetime.strptime(str(qiymat)[:19].replace("T", " "), "%Y-%m-%d %H:%M:%S")
+    except (TypeError, ValueError):
+        return None
+    return utc.replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
+
+
 def _mahsulot_tafsilotlari() -> dict[int, dict]:
     """Panelda kiritilgan mahsulot tavsifi, o'lchami, rangi, kafolati (db.py). Xato bo'lsa — bo'sh."""
     try:

@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import re
+import os
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Iterator
 
-DB_PATH = Path(__file__).resolve().parent / "data" / "callcenter.db"
+# SADO_DB: boshqa baza fayli (masalan, sinov uchun nusxa)
+DB_PATH = Path(os.getenv("SADO_DB") or Path(__file__).resolve().parent / "data" / "callcenter.db")
 
 STANDART_SOZLAMALAR: dict[str, str] = {
     "kompaniya_nomi": "",
@@ -84,6 +86,8 @@ _MIGRATSIYALAR = {
         "mijoz_id": "INTEGER REFERENCES mijozlar(id) ON DELETE SET NULL",
         "xulosa": "TEXT NOT NULL DEFAULT ''",
         "telefon": "TEXT NOT NULL DEFAULT ''",  # telefon qo'ng'irog'ida qo'ng'iroq qilgan raqam
+        "yakun": "TEXT NOT NULL DEFAULT ''",     # xayrlashuv | jimlik | mijoz_qoydi
+        "yonalish": "TEXT NOT NULL DEFAULT 'kiruvchi'",  # kiruvchi | chiquvchi
     },
 }
 
@@ -157,8 +161,9 @@ def qongiroq_boshla(rejim: str = "test", telefon: str = "") -> int:
         return int(cur.lastrowid)
 
 
-def qongiroq_tugat(qongiroq_id: int) -> bool:
-    """Qo'ng'iroqni yopadi. Mijoz hech narsa demagan bo'lsa, uni o'chirib False qaytaradi."""
+def qongiroq_tugat(qongiroq_id: int, yakun: str = "") -> bool:
+    """Qo'ng'iroqni yopadi. Mijoz hech narsa demagan bo'lsa, uni o'chirib False qaytaradi.
+    yakun: kim tugatdi — xayrlashuv (AI xayrlashdi), jimlik (mijoz jim qoldi), mijoz_qoydi."""
     with ulanish() as c:
         mijoz_xabarlari = c.execute(
             "SELECT COUNT(*) FROM xabarlar WHERE qongiroq_id = ? AND rol = 'mijoz'", (qongiroq_id,)
@@ -166,8 +171,15 @@ def qongiroq_tugat(qongiroq_id: int) -> bool:
         if mijoz_xabarlari == 0:
             c.execute("DELETE FROM qongiroqlar WHERE id = ?", (qongiroq_id,))
             return False
-        c.execute("UPDATE qongiroqlar SET tugagan = ? WHERE id = ?", (hozir(), qongiroq_id))
+        c.execute("UPDATE qongiroqlar SET tugagan = ?, yakun = ? WHERE id = ?", (hozir(), yakun, qongiroq_id))
         return True
+
+
+def qongiroq_belgila(qongiroq_id: int, **maydonlar) -> None:
+    with ulanish() as c:
+        c.execute(
+            f"UPDATE qongiroqlar SET {', '.join(f'{k} = ?' for k in maydonlar)} WHERE id = ?", (*maydonlar.values(), qongiroq_id)
+        )
 
 
 def qongiroq_yangila(qongiroq_id: int, **maydonlar) -> None:

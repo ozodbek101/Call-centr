@@ -143,12 +143,9 @@ def _eslatma_saqla(sotuv_id: int, tur: str) -> None:
 
 
 def _yoshi_daqiqa(b: dict) -> float:
-    """Buyurtma qancha daqiqa oldin yaratilgan (CRM mahalliy vaqtda yozadi)."""
-    try:
-        yaratilgan = datetime.strptime(str(b["yaratilgan_vaqt"])[:19].replace("T", " "), "%Y-%m-%d %H:%M:%S")
-    except (KeyError, ValueError):
-        return 0.0
-    return (datetime.now() - yaratilgan).total_seconds() / 60
+    """Buyurtma qancha daqiqa oldin yaratilgan."""
+    yaratilgan = services.crm_vaqti(b.get("yaratilgan_vaqt"))
+    return (datetime.now() - yaratilgan).total_seconds() / 60 if yaratilgan else 0.0
 
 
 # --- CRM ---------------------------------------------------------------------

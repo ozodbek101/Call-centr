@@ -62,6 +62,33 @@ bot mijozga o'zi xabar yuboradi.
 - Botni o'chirish: `TELEGRAM_BOT=0`.
 - Bitta token bilan faqat bitta server ishlashi mumkin: ikkinchisi ishga tushsa, Telegram xato beradi.
 
+## Chiquvchi qo'ng'iroqlar
+
+AI mijozga o'zi qo'ng'iroq qiladi. Vazifalar CRM'dagi buyurtmalarga qarab avtomatik paydo bo'ladi
+va panelning «Hisobot» sahifasida ko'rinadi:
+
+- **Buyurtmani tasdiqlash:** buyurtma 2 soatdan beri Telegram botda tasdiqlanmagan va mijoz botga kirmagan.
+- **Yetkazib berishni kelishish:** yetkazib berish kuni (botda «Bugun», «Ertaga» yoki «Indinga» tanlangan bo'lsa).
+- **Fikr so'rash:** buyurtma «yetkazildi» bo'lganidan bir kun keyin.
+
+Qo'ng'iroqlar faqat 10:00–20:00 da va bittadan qilinadi. Mijoz javob bermasa, 1 soatdan keyin yana urinadi
+(ko'pi bilan 3 marta).
+
+- Avtomatik qo'ng'iroq: `.env` da `CHIQUVCHI=1`. Sukut bo'yicha o'chiq, faqat paneldagi «Qo'ng'iroq qilish» tugmasi ishlaydi.
+- **Sinovda** hamma chiquvchi qo'ng'iroqlar sinov SIP serveriga ulangan Zoiper'ga boradi, mijozning haqiqiy raqamiga emas.
+- Haqiqiy raqamlarga qo'ng'iroq qilish uchun operatordan SIP liniya kerak. Bu hali qilinmagan.
+
+## Hisobot
+
+Panelning «Hisobot» sahifasida quyidagilar ko'rinadi:
+
+- qo'ng'iroqlar soni va ulardan nechtasi buyurtma bilan tugagani;
+- javob vaqti (o'rtacha va 90%);
+- suhbatlar davomiyligi;
+- Gemini xarajati (taxminiy, `LIVE_NARX_DAQIQA_USD`);
+- qo'ng'iroq qanday tugagani;
+- buyurtmasiz tugagan qo'ng'iroqlar va AI'ning oxirgi gapi: mijoz qayerda yo'qotilayotganini shundan ko'rasiz.
+
 ## Kerakli narsalar
 
 | Nima | Izoh |

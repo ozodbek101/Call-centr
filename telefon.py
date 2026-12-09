@@ -238,6 +238,8 @@ class TelefonQongiroq(Qongiroq):
         self.vad = NutqAjratgich()
         self._buyurtmalar: str | None = None
         self._tarix: dict | None = None  # CRM: shu raqamdagi buyurtmalar (doimiy mijozni tanish uchun)
+        # Chiquvchi qo'ng'iroq: {"maqsad": ..., "korsatma": "AI nima qilishi kerak"} (chiquvchi.py)
+        self.chiquvchi: dict = {}
         self.bekor = False               # SIP: javob berilmasdan qo'ng'iroq bekor qilindi (CANCEL)
         self.ijro = bytearray()          # mijozga eshittirilishi kerak bo'lgan 8 kHz PCM
         self.bekor_n = -1                # mijoz bo'lgan javobning kechikkan audiosi tashlanadi
@@ -278,6 +280,10 @@ class TelefonQongiroq(Qongiroq):
                     f"Buyurtmalar tarixi (allaqachon tekshirilgan, mijoz_tarixini_tekshirish ni chaqirma): {self._buyurtmalar} "
                     "Bu ma'lumotni o'z-o'zidan aytma, faqat suhbatga kerak bo'lganda foydalan."
                 )
+            if self.chiquvchi:
+                haqida.append(
+                    "BU CHIQUVCHI QO'NG'IROQ: mijozga sen o'zing qo'ng'iroq qilding. " + self.chiquvchi.get("korsatma", "")
+                )
             s["mijoz_haqida"] = "\n".join(haqida)
         return s
 
@@ -302,6 +308,14 @@ class TelefonQongiroq(Qongiroq):
     def salom_korsatmasi(self, salom: str) -> str:
         """Live uchun salomlashuv ko'rsatmasi. Doimiy mijoz ismi bilan kutib olinadi."""
         ism = self.mijoz_ismi()
+        if self.chiquvchi:
+            kompaniya = db.sozlamalarni_ol().get("kompaniya_nomi") or "kompaniyamiz"
+            return (
+                f"[Mijoz go'shakni ko'tardi. Bu chiquvchi qo'ng'iroq: sen unga qo'ng'iroq qilding. "
+                f"Salom ber{', unga ismi bilan murojaat qil (' + ism + ')' if ism else ''}, o'zingni va «{kompaniya}» ni "
+                f"qisqa tanishtir, keyin qo'ng'iroq maqsadini ayt: {self.chiquvchi.get('korsatma', '')} "
+                "Bir gapda bitta savol ber. Ishni bitirgach, rahmat aytib xayrlash.]"
+            )
         if not ism:
             return f"[Qo'ng'iroq boshlandi. Mijozga aynan shu so'zlar bilan salom ber: «{salom}»]"
         matn = (
@@ -514,7 +528,8 @@ class TelefonQongiroq(Qongiroq):
 
     async def yurit(self) -> None:
         """Qo'ng'iroqni boshidan oxirigacha olib boradi va oxirida CRM tahlilini boshlaydi."""
-        log.info("Telefon #%d: qo'ng'iroq keldi %s", self.id, self.telefon or "(raqam noma'lum)")
+        log.info("Telefon #%d: %s %s", self.id, "chiquvchi qo'ng'iroq" if self.chiquvchi else "qo'ng'iroq keldi",
+                 self.telefon or "(raqam noma'lum)")
         ijrochi = tinglovchi = None
         try:
             await self.tayyorla()
@@ -537,7 +552,7 @@ class TelefonQongiroq(Qongiroq):
             await self.toxtat(hammasi=True)
             for suhbat in self._live_suhbatlar:
                 await suhbat.yopish()
-            if db.qongiroq_tugat(self.id):
+            if db.qongiroq_tugat(self.id, self.yakun_sababi or "mijoz_qoydi"):
                 log.info("Telefon #%d yakunlandi, AI tahlili boshlandi", self.id)
                 avto_tahlilni_boshla(self.id)
 

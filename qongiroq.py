@@ -61,6 +61,7 @@ class Qongiroq:
     def __init__(self, rejim: str, ovozli: bool, telefon: str = ""):
         self.ovozli = ovozli
         self.telefon = telefon
+        self.yakun = ""  # xayrlashuv | jimlik; bo'sh qolsa — mijoz o'zi tugatgan
         self.id = db.qongiroq_boshla(rejim, telefon)
         self.tarix: list[dict] = []
         self.jimlik_soni = 0
@@ -81,6 +82,8 @@ class Qongiroq:
         return db.sozlamalarni_ol()
 
     async def json(self, **data) -> None:
+        if data.get("type") == "yakun":
+            self.yakun = data.get("sabab") or "xayrlashuv"  # hisobot uchun: qo'ng'iroqni kim tugatdi
         async with self._qulf:
             await self._matn_yubor(json.dumps(data, ensure_ascii=False))
 

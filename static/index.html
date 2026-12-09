@@ -25,6 +25,7 @@
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
   <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" fill="currentColor"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></symbol>
   <symbol id="i-box" viewBox="0 0 24 24"><path d="M3.5 7.5 12 3l8.5 4.5v9L12 21l-8.5-4.5zM3.5 7.5 12 12l8.5-4.5M12 12v9" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/></symbol>
   <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="9" cy="10" r="2" fill="currentColor"/><path d="m4 18 5-5 4 4 3-3 4 4" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/></symbol>
   <symbol id="i-trash"viewBox="0 0 24 24"><path d="M5 7h14M10 7V4.5h4V7m-7.5 0 1 13h9l1-13" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
@@ -41,6 +42,7 @@
       <a href="#/mijozlar" data-sahifa="mijozlar"><svg><use href="#i-users"/></svg><span>Mijozlar</span></a>
       <a href="#/murojaatlar" data-sahifa="murojaatlar"><svg><use href="#i-board"/></svg><span>Murojaatlar</span><b class="hisob" id="murojaatHisob" hidden></b></a>
       <a href="#/tarix" data-sahifa="tarix"><svg><use href="#i-list"/></svg><span class="uzun">Suhbatlar tarixi</span><span class="qisqa">Tarix</span></a>
+      <a href="#/hisobot" data-sahifa="hisobot"><svg><use href="#i-chart"/></svg><span>Hisobot</span></a>
       <a href="#/mahsulotlar" data-sahifa="mahsulotlar"><svg><use href="#i-box"/></svg><span class="uzun">Mahsulotlar</span><span class="qisqa">Ombor</span></a>
       <a href="#/bilim" data-sahifa="bilim"><svg><use href="#i-book"/></svg><span class="uzun">Bilim bazasi</span><span class="qisqa">Bilim</span></a>
     </nav>
@@ -184,6 +186,50 @@
     </div>
   </main>
 
+  <!-- ================= HISOBOT ================= -->
+  <main class="sahifa" id="sahifa-hisobot" hidden>
+    <header class="sarlavha sarlavha-amal">
+      <div>
+        <h1>Hisobot</h1>
+        <p class="muted">Qo'ng'iroqlar natijasi, javob tezligi va xarajat. Qo'ng'iroq paytida CRM'da yaratilgan buyurtma shu qo'ng'iroqqa bog'lanadi.</p>
+      </div>
+      <div class="filtr" id="hisobotDavr" role="group" aria-label="Davr">
+        <button type="button" data-kun="1" aria-pressed="false">Bugun</button>
+        <button type="button" data-kun="7" aria-pressed="true">7 kun</button>
+        <button type="button" data-kun="30" aria-pressed="false">30 kun</button>
+      </div>
+    </header>
+    <dl class="hisobot-plitkalar" id="hisobotPlitkalar"></dl>
+    <section class="karta">
+      <h2>Kunlik qo'ng'iroqlar va buyurtmalar</h2>
+      <div class="grafik" id="kunlikGrafik"></div>
+    </section>
+    <div class="hisobot-ikki">
+      <section class="karta"><h2>Qo'ng'iroq qanday tugadi</h2><ul class="gorizontal" id="yakunlar"></ul></section>
+      <section class="karta"><h2>Buyurtmalar holati</h2><ul class="gorizontal" id="buyurtmaHolati"></ul></section>
+    </div>
+    <section class="karta">
+      <h2>Buyurtmasiz tugagan qo'ng'iroqlar</h2>
+      <p class="muted kichik">Mijoz go'shakni qo'ygan yoki jim qolgan qo'ng'iroqlar va AI'ning oxirgi gapi: qayerda mijoz yo'qotilayotganini shu yerdan ko'ring.</p>
+      <ul class="ixcham-royxat" id="tashlanganlar"></ul>
+    </section>
+    <section class="karta" id="chiquvchiBolim">
+      <div class="karta-bosh"><h2>Chiquvchi qo'ng'iroqlar</h2><span class="muted kichik" id="chiquvchiHolat"></span></div>
+      <p class="muted kichik">AI mijozga o'zi qo'ng'iroq qiladi: tasdiqlanmagan buyurtmani eslatadi, yetkazib berish kuni uyda bo'lishini kelishadi, yetkazilgandan keyin fikr so'raydi.</p>
+      <form class="chiquvchi-forma" id="chiquvchiForma">
+        <label>Buyurtma #<input name="sotuv_id" type="number" min="1" required placeholder="5"></label>
+        <label>Maqsad<select name="maqsad"></select></label>
+        <button class="tugma chiziqli kichik-matn" type="submit"><svg><use href="#i-plus"/></svg><span>Navbatga qo'shish</span></button>
+      </form>
+      <div class="jadval-qobiq">
+        <table class="jadval">
+          <thead><tr><th>Mijoz</th><th>Maqsad</th><th>Holat</th><th>Natija</th><th></th></tr></thead>
+          <tbody id="chiquvchiJadval"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
   <!-- ================= MAHSULOTLAR ================= -->
   <main class="sahifa" id="sahifa-mahsulotlar" hidden>
     <header class="sarlavha">
@@ -284,5 +330,6 @@ Manzil: Toshkent, Chilonzor tumani."></textarea>
 <script src="/static/app.js?v=11"></script>
 <script src="/static/crm.js?v=11"></script>
 <script src="/static/mahsulot.js?v=11"></script>
+<script src="/static/hisobot.js?v=11"></script>
 </body>
 </html>

@@ -179,7 +179,7 @@ function izohniYangila() {
 }
 
 /* ================= Router ================= */
-const SAHIFALAR = ["qongiroq", "mijozlar", "murojaatlar", "tarix", "mahsulotlar", "bilim"];
+const SAHIFALAR = ["qongiroq", "mijozlar", "murojaatlar", "tarix", "hisobot", "mahsulotlar", "bilim"];
 
 function router() {
   const [nom, idMatn] = (location.hash.replace("#/", "") || "qongiroq").split("/");
@@ -194,6 +194,7 @@ function router() {
   if (sahifa === "mijozlar") mijozlarSahifasi(id);
   if (sahifa === "murojaatlar") murojaatlarSahifasi();
   if (sahifa === "mahsulotlar") mahsulotlarSahifasi();
+  if (sahifa === "hisobot") hisobotSahifasi();
   murojaatHisobiniYangila();
 }
 window.addEventListener("hashchange", router);

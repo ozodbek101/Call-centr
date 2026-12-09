@@ -27,6 +27,7 @@ yana jim qolsa xayrlashib qo'ng'iroqni tugatadi.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import logging.handlers
@@ -48,6 +49,8 @@ import live  # noqa: E402
 import sip_sinov  # noqa: E402
 import telefon  # noqa: E402
 import telegram_bot  # noqa: E402
+import chiquvchi  # noqa: E402
+import hisobot  # noqa: E402
 from qongiroq import WebQongiroq, avto_tahlilni_boshla, log  # noqa: E402
 from services import XizmatXatosi, _ovoz_bali, ozbek_ovozlari, ulanishlarni_yopish, xizmatlar_holati  # noqa: E402
 from tahlil import qongiroqni_tahlil_qil  # noqa: E402
@@ -68,9 +71,11 @@ async def lifespan(_: FastAPI):
     telefon_server = await telefon.ishga_tushir()  # Asterisk AudioSocket ko'prigi
     sip_server = await sip_sinov.ishga_tushir()     # .env da SINOV_SIP=1 bo'lsa: Zoiper bilan sinov
     bot = telegram_bot.ishga_tushir()               # buyurtmani rasmiylashtirish boti (TELEGRAM_BOT_TOKEN)
+    rejalashtiruvchi = chiquvchi.ishga_tushir()     # AI'ning chiquvchi qo'ng'iroqlari (CHIQUVCHI=1)
     yield
-    if bot:
-        bot.cancel()
+    for vazifa in (bot, rejalashtiruvchi):
+        if vazifa:
+            vazifa.cancel()
     if telefon_server:
         telefon_server.close()
     if sip_server:
@@ -305,6 +310,67 @@ async def api_mahsulot_rasm_ochir(mahsulot_id: int) -> dict:
     return {"rasm_bor": False}
 
 
+@app.get("/api/hisobot")
+async def api_hisobot(kunlar: int = 7) -> dict:
+    return hisobot.hisobot(kunlar)
+
+
+# --- Chiquvchi qo'ng'iroqlar ---------------------------------------------------------
+
+_fon: set = set()
+
+
+@app.get("/api/chiquvchi")
+async def api_chiquvchi() -> dict:
+    if not services.CRM_MODUL:
+        return {"vazifalar": [], "avtomatik": False, "liniya": False, "maqsadlar": chiquvchi.MAQSADLAR}
+    chiquvchi.jadval_yarat()
+    chiquvchi.rejalashtir()
+    return {
+        "vazifalar": chiquvchi.royxat(),
+        "avtomatik": chiquvchi.AVTOMATIK,
+        "liniya": chiquvchi.liniya_bormi(),
+        "ish_vaqti": chiquvchi.ISH_VAQTI,
+        "maqsadlar": chiquvchi.MAQSADLAR,
+    }
+
+
+@app.post("/api/chiquvchi")
+async def api_chiquvchi_yarat(data: dict) -> dict:
+    """Qo'lda vazifa: {"sotuv_id": 5, "maqsad": "yetkazish"}."""
+    if not services.CRM_MODUL:
+        raise HTTPException(503, "CRM bazasi ulanmagan")
+    sotuv = _tekshir(services.CRM_MODUL.sotuv_ol(int(data.get("sotuv_id") or 0)), "Buyurtma")
+    chiquvchi.jadval_yarat()
+    v = _qiymat_xatosi(chiquvchi.yarat, sotuv, str(data.get("maqsad", "")))
+    if v["holat"] != "kutilmoqda":  # avval bajarilgan bo'lsa, qayta navbatga qo'yamiz
+        chiquvchi._yangila(v["id"], holat="kutilmoqda", urinish=0, natija="", keyingi_vaqt=db.hozir())
+    return chiquvchi.vazifa(v["id"])
+
+
+@app.post("/api/chiquvchi/{vazifa_id}/qongiroq")
+async def api_chiquvchi_qongiroq(vazifa_id: int) -> dict:
+    """Hozir qo'ng'iroq qilish (fon vazifasi: suhbat tugashini kutmaydi)."""
+    v = _tekshir(chiquvchi.vazifa(vazifa_id), "Vazifa")
+    if not chiquvchi.liniya_bormi():
+        raise HTTPException(409, "Telefon liniyasi yo'q: sinov uchun Zoiper ulangan bo'lishi kerak")
+    if chiquvchi._qulf.locked():
+        raise HTTPException(409, "Hozir boshqa chiquvchi qo'ng'iroq bo'lyapti")
+    t = asyncio.create_task(chiquvchi.qongiroq_qil(v["id"], qolda=True))
+    _fon.add(t)
+    t.add_done_callback(_fon.discard)
+    return {"boshlandi": True}
+
+
+@app.delete("/api/chiquvchi/{vazifa_id}")
+async def api_chiquvchi_bekor(vazifa_id: int) -> dict:
+    v = _tekshir(chiquvchi.vazifa(vazifa_id), "Vazifa")
+    if v["holat"] == "qilinmoqda":
+        raise HTTPException(409, "Qo'ng'iroq hozir davom etmoqda")
+    chiquvchi._yangila(vazifa_id, holat="bekor", natija="Qo'lda bekor qilindi")
+    return chiquvchi.vazifa(vazifa_id)
+
+
 def _json_xabar(xom: str) -> dict:
     try:
         data = json.loads(xom)
@@ -359,6 +425,6 @@ async def ws_call(ws: WebSocket) -> None:
     finally:
         await q.toxtat(hammasi=True)
         await q.live_yop()
-        if db.qongiroq_tugat(q.id):
+        if db.qongiroq_tugat(q.id, q.yakun or "mijoz_qoydi"):
             log.info("Qo'ng'iroq #%d yakunlandi, AI tahlili boshlandi", q.id)
             avto_tahlilni_boshla(q.id)
