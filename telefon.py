@@ -29,6 +29,7 @@ import wave
 
 import db
 import live
+import services
 from services import mijoz_tarixini_tekshirish
 from qongiroq import JIMLIK_GAPLARI, Qongiroq, avto_tahlilni_boshla
 
@@ -215,6 +216,14 @@ class NutqAjratgich:
 # --- Telefon qo'ng'irog'i ----------------------------------------------------
 
 
+# Mijoz hali kutayotgan buyurtma holatlari (CRM) va ularning og'zaki ma'nosi
+AKTIV_HOLATLAR = {
+    "yangi": "qabul qilingan, Telegram botda tasdiqlanishi kutilmoqda",
+    "tasdiqlangan": "tasdiqlangan, tayyorlanmoqda",
+    "yolda": "yo'lda, yetkazilmoqda",
+}
+
+
 class TelefonQongiroq(Qongiroq):
     """Telefon liniyasidagi bitta qo'ng'iroq (transportdan mustaqil).
 
@@ -228,6 +237,7 @@ class TelefonQongiroq(Qongiroq):
         super().__init__("telefon", ovozli=True, telefon=raqam)
         self.vad = NutqAjratgich()
         self._buyurtmalar: str | None = None
+        self._tarix: dict | None = None  # CRM: shu raqamdagi buyurtmalar (doimiy mijozni tanish uchun)
         self.bekor = False               # SIP: javob berilmasdan qo'ng'iroq bekor qilindi (CANCEL)
         self.ijro = bytearray()          # mijozga eshittirilishi kerak bo'lgan 8 kHz PCM
         self.bekor_n = -1                # mijoz bo'lgan javobning kechikkan audiosi tashlanadi
@@ -252,10 +262,9 @@ class TelefonQongiroq(Qongiroq):
     def sozlamalar(self) -> dict:
         s = dict(super().sozlamalar())
         if self.telefon:
-            mijoz = db.mijoz_telefon_boyicha(self.telefon)
             haqida = [f"Telefon raqami ma'lum: {db.telefon_formatla(self.telefon)}. Raqamini so'rama."]
-            if mijoz and mijoz.get("ism"):
-                haqida.append(f"Bu mijoz avval murojaat qilgan, ismi: {mijoz['ism']}. Ismini qayta so'rama.")
+            if ism := self.mijoz_ismi():
+                haqida.append(f"Bu mijoz avval murojaat qilgan, ismi: {ism}. Ismini qayta so'rama.")
             # Buyurtmalar tarixi qo'ng'iroq boshida bir marta olinadi: AI uni o'zi so'rab vaqt yo'qotmasin
             if self._buyurtmalar is None:
                 try:
@@ -271,6 +280,47 @@ class TelefonQongiroq(Qongiroq):
                 )
             s["mijoz_haqida"] = "\n".join(haqida)
         return s
+
+    def crm_tarix(self) -> dict:
+        """CRM'dagi shu raqam bo'yicha buyurtmalar (bir marta olinadi)."""
+        if self._tarix is None:
+            self._tarix = {}
+            if self.telefon and services.CRM_MODUL:
+                try:
+                    self._tarix = services.CRM_MODUL.mijoz_tarixini_ol(self.telefon) or {}
+                except Exception as e:
+                    log.warning("Telefon #%d: CRM tarixi olinmadi: %s", self.id, e)
+        return self._tarix
+
+    def mijoz_ismi(self) -> str:
+        """Doimiy mijozning ismi: avval call-markaz bazasidan, bo'lmasa CRM buyurtmalaridan."""
+        if not self.telefon:
+            return ""
+        mijoz = db.mijoz_telefon_boyicha(self.telefon) or {}
+        return (mijoz.get("ism") or self.crm_tarix().get("mijoz_ismi") or "").strip()
+
+    def salom_korsatmasi(self, salom: str) -> str:
+        """Live uchun salomlashuv ko'rsatmasi. Doimiy mijoz ismi bilan kutib olinadi."""
+        ism = self.mijoz_ismi()
+        if not ism:
+            return f"[Qo'ng'iroq boshlandi. Mijozga aynan shu so'zlar bilan salom ber: «{salom}»]"
+        matn = (
+            f"[Qo'ng'iroq boshlandi. Qo'ng'iroq qilgan — doimiy mijozimiz {ism}. Shu salomlashuv matnini ayt: «{salom}», "
+            f"lekin salomdan keyin unga ismi bilan iliq murojaat qil (masalan: «Assalomu alaykum, {ism}!»)."
+        )
+        faol = next(
+            (b for b in self.crm_tarix().get("oxirgi_buyurtmalar") or [] if b.get("holat") in AKTIV_HOLATLAR), None
+        )
+        if faol:
+            matn += (
+                f" Uning «{faol['mahsulot_nomi']}» buyurtmasi hozir {AKTIV_HOLATLAR[faol['holat']]}. "
+                "Salomlashuv matnidagi «qanday yordam bera olaman» savoli o'rniga bitta qisqa gap bilan so'ra: "
+                "shu buyurtma bo'yicha qo'ng'iroq qildimi yoki boshqa savoli bormi."
+            )
+        else:
+            matn += " Oxirida «Bugun sizga qanday yordam bera olaman?» kabi qisqa savol ber."
+        log.info("Telefon #%d: doimiy mijoz tanildi%s", self.id, " (faol buyurtmasi bor)" if faol else "")
+        return matn + "]"
 
     # Brauzer uchun mo'ljallangan xabarlardan telefonda faqat "yakun" kerak
     async def json(self, **data) -> None:
@@ -433,7 +483,7 @@ class TelefonQongiroq(Qongiroq):
     async def _live_salomlash(self) -> bool:
         salom = self.sozlamalar().get("salomlashish") or db.STANDART_SOZLAMALAR["salomlashish"]
         try:
-            await self.live.ayt(f"[Qo'ng'iroq boshlandi. Mijozga aynan shu so'zlar bilan salom ber: «{salom}»]")
+            await self.live.ayt(self.salom_korsatmasi(salom))
             return True
         except Exception as e:
             await self.live_uzildi(e)
