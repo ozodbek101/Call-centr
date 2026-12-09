@@ -34,7 +34,7 @@ import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -43,6 +43,7 @@ if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
 import db  # noqa: E402
+import services  # noqa: E402
 import live  # noqa: E402
 import sip_sinov  # noqa: E402
 import telefon  # noqa: E402
@@ -233,6 +234,75 @@ async def api_murojaat_yangila(murojaat_id: int, data: dict) -> dict:
 async def api_murojaat_ochir(murojaat_id: int) -> dict:
     _tekshir(db.murojaat_ochir(murojaat_id) or None, "Murojaat")
     return {"ochirildi": murojaat_id}
+
+
+# --- Mahsulotlar: CRM ombori + AI va bot uchun tafsilotlar (rasm, tavsif) --------------
+
+RASM_TURLARI = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+RASM_MAKS = 5 * 1024 * 1024
+
+
+def _crm_mahsulot(mahsulot_id: int) -> dict:
+    if not services.CRM_MODUL:
+        raise HTTPException(503, "CRM bazasi ulanmagan")
+    m = next((x for x in services.CRM_MODUL.barcha_mahsulotlar() if x["id"] == mahsulot_id), None)
+    return _tekshir(m, "Mahsulot")
+
+
+@app.get("/api/mahsulotlar")
+async def api_mahsulotlar() -> list[dict]:
+    if not services.CRM_MODUL:
+        return []
+    tafsilot = db.mahsulot_tafsilotlari()
+    natija = []
+    for m in services.CRM_MODUL.barcha_mahsulotlar():
+        t = tafsilot.get(m["id"], {})
+        natija.append({**m, **{k: t.get(k, "") for k in db.TAFSILOT_MAYDONLARI}, "rasm_bor": bool(t.get("rasm"))})
+    return natija
+
+
+@app.put("/api/mahsulotlar/{mahsulot_id}")
+async def api_mahsulot_tafsiloti(mahsulot_id: int, data: dict) -> dict:
+    _crm_mahsulot(mahsulot_id)
+    return db.mahsulot_tafsiloti_saqla(mahsulot_id, {k: data.get(k, "") for k in db.TAFSILOT_MAYDONLARI})
+
+
+@app.get("/api/mahsulotlar/{mahsulot_id}/rasm", include_in_schema=False)
+async def api_mahsulot_rasmi(mahsulot_id: int) -> FileResponse:
+    fayl = db.mahsulot_tafsiloti(mahsulot_id).get("rasm")
+    yol = db.RASM_PAPKA / fayl if fayl else None
+    if not yol or not yol.exists():
+        raise HTTPException(404, "Rasm yo'q")
+    return FileResponse(yol, headers={"Cache-Control": "no-cache"})
+
+
+@app.post("/api/mahsulotlar/{mahsulot_id}/rasm")
+async def api_mahsulot_rasm_yukla(mahsulot_id: int, request: Request) -> dict:
+    """Rasm so'rov tanasida xom holda keladi (Content-Type: image/jpeg | image/png | image/webp)."""
+    _crm_mahsulot(mahsulot_id)
+    kengaytma = RASM_TURLARI.get(request.headers.get("content-type", "").split(";")[0].strip())
+    if not kengaytma:
+        raise HTTPException(400, "Faqat JPG, PNG yoki WEBP rasm yuklang")
+    tana = await request.body()
+    if not tana or len(tana) > RASM_MAKS:
+        raise HTTPException(400, "Rasm hajmi 5 MB dan oshmasin")
+    db.RASM_PAPKA.mkdir(parents=True, exist_ok=True)
+    eski = db.mahsulot_tafsiloti(mahsulot_id).get("rasm")
+    if eski and eski != f"{mahsulot_id}.{kengaytma}":
+        (db.RASM_PAPKA / eski).unlink(missing_ok=True)
+    nom = f"{mahsulot_id}.{kengaytma}"
+    (db.RASM_PAPKA / nom).write_bytes(tana)
+    db.mahsulot_tafsiloti_saqla(mahsulot_id, {"rasm": nom, "tg_file_id": ""})  # Telegram'ga qayta yuklanadi
+    return {"rasm_bor": True}
+
+
+@app.delete("/api/mahsulotlar/{mahsulot_id}/rasm")
+async def api_mahsulot_rasm_ochir(mahsulot_id: int) -> dict:
+    fayl = db.mahsulot_tafsiloti(mahsulot_id).get("rasm")
+    if fayl:
+        (db.RASM_PAPKA / fayl).unlink(missing_ok=True)
+        db.mahsulot_tafsiloti_saqla(mahsulot_id, {"rasm": "", "tg_file_id": ""})
+    return {"rasm_bor": False}
 
 
 def _json_xabar(xom: str) -> dict:

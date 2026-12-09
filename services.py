@@ -90,6 +90,8 @@ MAHSULOTLAR:
   Ro'yxat berilmagan bo'lsa, ombor_holatini_korish funksiyasini chaqir.
 - Mijoz "nimalar bor?" desa, ombordagi mahsulot turlarini qisqa sanab ber (yangilarini ham) va qaysi biri qiziqtirishini so'ra.
 - Mijoz ehtiyojini aytsa, ombordan unga mos mahsulotni o'zing taklif qil. Tugagan mahsulotni taklif qilma.
+- O'lcham, rang, kafolat yoki xususiyat so'rasa, ombor ro'yxatidagi tavsifdan ayt. U yerda yo'q bo'lsa, o'ylab topma:
+  menejer aniqlab, qayta bog'lanishini ayt.
 - Ombordagi ro'yxatda yo'q narsa so'ralsa, hozir yo'qligini ayt va o'xshashini taklif qil.
 - Mijoz telefon raqamini aytsa yoki raqami ma'lum bo'lsa, mijoz_tarixini_tekshirish funksiyasini chaqir.
   Avval xarid qilgan bo'lsa, ismi bilan iliq murojaat qil.
@@ -124,6 +126,15 @@ def _crm_papkani_top() -> Path | None:
     return None
 
 
+def _mahsulot_tafsilotlari() -> dict[int, dict]:
+    """Panelda kiritilgan mahsulot tavsifi, o'lchami, rangi, kafolati (db.py). Xato bo'lsa — bo'sh."""
+    try:
+        import db
+        return db.mahsulot_tafsilotlari()
+    except Exception:
+        return {}
+
+
 def _crm_funksiyalarini_yukla():
     crm_dir = _crm_papkani_top()
     if crm_dir:
@@ -147,8 +158,18 @@ def _crm_funksiyalarini_yukla():
                 def qoldiq(m):
                     q = float(m["qoldiq"])
                     return "TUGAGAN, taklif qilma" if q <= 0 else f"omborda {q:g} {m['birlik']} bor"
+                tafsilot = _mahsulot_tafsilotlari()
+                def qoshimcha(m):
+                    t = tafsilot.get(m["id"]) or {}
+                    qismlar = [
+                        f"{nom}: {t[k]}" for k, nom in
+                        (("tavsif", "Tavsif"), ("olcham", "O'lcham"), ("rang", "Ranglar"), ("kafolat", "Kafolat"))
+                        if t.get(k)
+                    ]
+                    return (" " + "; ".join(qismlar) + ".") if qismlar else ""
                 return "\n".join(
-                    f"ID {m['id']}: {m['nomi']} — {int(m['narx']):,} so'm / {m['birlik']}".replace(",", " ") + f", {qoldiq(m)}."
+                    f"ID {m['id']}: {m['nomi']} — {int(m['narx']):,} so'm / {m['birlik']}".replace(",", " ")
+                    + f", {qoldiq(m)}.{qoshimcha(m)}"
                     for m in royxat
                 )
 

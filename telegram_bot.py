@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import html
+import json
 import logging
 import os
 import re
@@ -219,8 +220,13 @@ class Bot:
         self.http = httpx.AsyncClient(timeout=httpx.Timeout(40.0, connect=10.0))
         self.offset = 0
 
-    async def api(self, metod: str, **p):
-        r = await self.http.post(f"https://api.telegram.org/bot{self.token}/{metod}", json=p)
+    async def api(self, metod: str, _fayl: tuple[str, str, bytes] | None = None, **p):
+        url = f"https://api.telegram.org/bot{self.token}/{metod}"
+        if _fayl:  # fayl yuklash: multipart, ichki obyektlar JSON matn bo'lib boradi
+            maydonlar = {k: json.dumps(v) if isinstance(v, (dict, list)) else str(v) for k, v in p.items()}
+            r = await self.http.post(url, data=maydonlar, files={_fayl[0]: (_fayl[1], _fayl[2])})
+        else:
+            r = await self.http.post(url, json=p)
         d = r.json()
         if not d.get("ok"):
             raise RuntimeError(f"Telegram {metod}: {d.get('error_code')} {d.get('description')}")
@@ -231,6 +237,28 @@ class Bot:
             await self.api("sendMessage", chat_id=chat_id, text=matn, parse_mode="HTML", **p)
         except Exception as e:
             log.warning("Telegram xabar yuborilmadi (%s): %s", chat_id, e)
+
+    async def rasm_bilan(self, chat: int, mahsulot_id: int, matn: str, **p) -> bool:
+        """Mahsulot rasmi bor bo'lsa, xabarni rasm ostida yuboradi. Rasm bo'lmasa yoki xato — False."""
+        t = db.mahsulot_tafsiloti(mahsulot_id)
+        if not t.get("rasm") or len(matn) > 1024:
+            return False
+        try:
+            if t.get("tg_file_id"):  # Telegram'da allaqachon bor: qayta yuklamaymiz
+                await self.api("sendPhoto", chat_id=chat, photo=t["tg_file_id"], caption=matn, parse_mode="HTML", **p)
+                return True
+            yol = db.RASM_PAPKA / t["rasm"]
+            if not yol.exists():
+                return False
+            natija = await self.api(
+                "sendPhoto", _fayl=("photo", yol.name, yol.read_bytes()), chat_id=chat, caption=matn, parse_mode="HTML", **p
+            )
+            if natija and natija.get("photo"):
+                db.mahsulot_tafsiloti_saqla(mahsulot_id, {"tg_file_id": natija["photo"][-1]["file_id"]})
+            return True
+        except Exception as e:
+            log.warning("Telegram: mahsulot rasmi yuborilmadi: %s", e)
+            return False
 
     # --- ishga tushirish ---
 
@@ -368,15 +396,14 @@ class Bot:
         if not b:
             return
         _mijoz_saqla(chat, qadam="karta", sotuv_id=sotuv_id)
-        await self.yubor(
-            chat,
-            (sarlavha + "\n\n" if sarlavha else "") + _karta(b) + "\n\nMa'lumotlar to'g'rimi?",
-            reply_markup={"inline_keyboard": [
-                [{"text": "✅ Hammasi to'g'ri", "callback_data": f"t:{sotuv_id}"}],
-                [{"text": "✏️ Ismni tuzatish", "callback_data": f"i:{sotuv_id}"},
-                 {"text": "❌ Bekor qilish", "callback_data": f"b:{sotuv_id}"}],
-            ]},
-        )
+        matn = (sarlavha + "\n\n" if sarlavha else "") + _karta(b) + "\n\nMa'lumotlar to'g'rimi?"
+        tugmalar = {"inline_keyboard": [
+            [{"text": "✅ Hammasi to'g'ri", "callback_data": f"t:{sotuv_id}"}],
+            [{"text": "✏️ Ismni tuzatish", "callback_data": f"i:{sotuv_id}"},
+             {"text": "❌ Bekor qilish", "callback_data": f"b:{sotuv_id}"}],
+        ]}
+        if not await self.rasm_bilan(chat, b["mahsulot_id"], matn, reply_markup=tugmalar):
+            await self.yubor(chat, matn, reply_markup=tugmalar)
 
     async def tugma(self, cq: dict) -> None:
         chat = cq["message"]["chat"]["id"]

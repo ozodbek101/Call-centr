@@ -64,6 +64,16 @@ CREATE TABLE IF NOT EXISTS murojaatlar (
     yaratilgan    TEXT NOT NULL,
     yangilangan   TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS mahsulot_tafsilotlari (
+    mahsulot_id INTEGER PRIMARY KEY,         -- CRM'dagi mahsulot ID si
+    tavsif      TEXT NOT NULL DEFAULT '',
+    olcham      TEXT NOT NULL DEFAULT '',
+    rang        TEXT NOT NULL DEFAULT '',
+    kafolat     TEXT NOT NULL DEFAULT '',
+    rasm        TEXT NOT NULL DEFAULT '',    -- data/mahsulot_rasmlari/ dagi fayl nomi
+    tg_file_id  TEXT NOT NULL DEFAULT '',    -- Telegram'ga bir marta yuklangan rasm ID si
+    yangilangan TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_xabarlar_qongiroq ON xabarlar(qongiroq_id);
 CREATE INDEX IF NOT EXISTS idx_murojaatlar_mijoz ON murojaatlar(mijoz_id);
 """
@@ -436,3 +446,33 @@ def murojaat_yangila(murojaat_id: int, data: dict) -> dict | None:
 def murojaat_ochir(murojaat_id: int) -> bool:
     with ulanish() as c:
         return c.execute("DELETE FROM murojaatlar WHERE id = ?", (murojaat_id,)).rowcount > 0
+
+
+# --- Mahsulot tafsilotlari (rasm, tavsif) ---------------------------------------
+# Mahsulot nomi, narxi va qoldig'i CRM bazasida. Bu yerda AI va Telegram bot uchun qo'shimcha ma'lumot.
+
+RASM_PAPKA = DB_PATH.parent / "mahsulot_rasmlari"
+TAFSILOT_MAYDONLARI = ("tavsif", "olcham", "rang", "kafolat")
+
+
+def mahsulot_tafsilotlari() -> dict[int, dict]:
+    with ulanish() as c:
+        return {r["mahsulot_id"]: dict(r) for r in c.execute("SELECT * FROM mahsulot_tafsilotlari")}
+
+
+def mahsulot_tafsiloti(mahsulot_id: int) -> dict:
+    with ulanish() as c:
+        r = c.execute("SELECT * FROM mahsulot_tafsilotlari WHERE mahsulot_id = ?", (mahsulot_id,)).fetchone()
+        return dict(r) if r else {}
+
+
+def mahsulot_tafsiloti_saqla(mahsulot_id: int, data: dict) -> dict:
+    toza = {k: str(v or "").strip()[:1000] for k, v in data.items() if k in (*TAFSILOT_MAYDONLARI, "rasm", "tg_file_id")}
+    toza["yangilangan"] = hozir()
+    with ulanish() as c:
+        c.execute("INSERT OR IGNORE INTO mahsulot_tafsilotlari (mahsulot_id, yangilangan) VALUES (?, ?)", (mahsulot_id, toza["yangilangan"]))
+        c.execute(
+            f"UPDATE mahsulot_tafsilotlari SET {', '.join(f'{k} = ?' for k in toza)} WHERE mahsulot_id = ?",
+            (*toza.values(), mahsulot_id),
+        )
+    return mahsulot_tafsiloti(mahsulot_id)
