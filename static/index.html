@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sado — AI call-markaz</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='15' fill='%231C2B6E'/><circle cx='16' cy='16' r='6' fill='%2317A2A0'/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600&family=Unbounded:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css?v=10">
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-phone" viewBox="0 0 24 24"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1A17 17 0 0 1 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1l-2.3 2.2z" fill="currentColor"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-3.1A7 7 0 0 0 19 11h-2z" fill="currentColor"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5v-15zM5 19.5A1.5 1.5 0 0 0 6.5 21H19" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M3.4 20.4 21 12 3.4 3.6 3.4 10l12.6 2-12.6 2z" fill="currentColor"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z" fill="currentColor"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-7 10v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1M16 3.3a4 4 0 0 1 0 7.4M22 21v-1a6 6 0 0 0-4-5.6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></symbol>
+  <symbol id="i-board" viewBox="0 0 24 24"><rect x="3" y="4" width="5" height="16" rx="1.5" stroke="currentColor" stroke-width="2" fill="none"/><rect x="10" y="4" width="5" height="11" rx="1.5" stroke="currentColor" stroke-width="2" fill="none"/><rect x="17" y="4" width="4" height="7" rx="1.5" stroke="currentColor" stroke-width="2" fill="none"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" fill="currentColor"/></symbol>
+  <symbol id="i-trash"viewBox="0 0 24 24"><path d="M5 7h14M10 7V4.5h4V7m-7.5 0 1 13h9l1-13" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
+</svg>
+
+<div class="ilova">
+  <aside class="yon">
+    <a class="brend" href="#/qongiroq" aria-label="Sado bosh sahifa">
+      <span class="brend-belgi" aria-hidden="true"></span>
+      <span class="brend-nom">Sado</span>
+    </a>
+    <nav class="menyu" aria-label="Bo'limlar">
+      <a href="#/qongiroq" data-sahifa="qongiroq"><svg><use href="#i-phone"/></svg><span>Qo'ng'iroq</span></a>
+      <a href="#/mijozlar" data-sahifa="mijozlar"><svg><use href="#i-users"/></svg><span>Mijozlar</span></a>
+      <a href="#/murojaatlar" data-sahifa="murojaatlar"><svg><use href="#i-board"/></svg><span>Murojaatlar</span><b class="hisob" id="murojaatHisob" hidden></b></a>
+      <a href="#/tarix" data-sahifa="tarix"><svg><use href="#i-list"/></svg><span class="uzun">Suhbatlar tarixi</span><span class="qisqa">Tarix</span></a>
+      <a href="#/bilim" data-sahifa="bilim"><svg><use href="#i-book"/></svg><span class="uzun">Bilim bazasi</span><span class="qisqa">Bilim</span></a>
+    </nav>
+    <p class="yon-izoh">O'zbekcha ovozli AI operator. Test rejimi.</p>
+  </aside>
+
+  <!-- ================= QO'NG'IROQ ================= -->
+  <main class="sahifa" id="sahifa-qongiroq" hidden>
+    <section class="sahna" id="sahna" data-holat="kutish" aria-label="Qo'ng'iroq">
+      <div class="shar" aria-hidden="true">
+        <span class="halqa h3"></span><span class="halqa h2"></span><span class="halqa h1"></span>
+        <span class="yadro"></span>
+      </div>
+      <div class="sahna-matn">
+        <p class="holat-matn" id="holatMatn" aria-live="polite">Qo'ng'iroq boshlanmagan</p>
+        <p class="taymer" id="taymer">00:00</p>
+        <div class="sahna-tugmalar">
+          <button class="tugma asosiy" id="qongiroqTugma" type="button"><svg><use href="#i-phone"/></svg><span>Qo'ng'iroqni boshlash</span></button>
+          <button class="tugma mik" id="mikTugma" type="button" aria-pressed="false"><svg><use href="#i-mic"/></svg><span>Gapirish</span></button>
+          <button class="tugma shaffof" id="qaytaTugma" type="button" disabled title="Oxirgi javobni qayta eshitish"><svg><use href="#i-play"/></svg><span>Qayta eshitish</span></button>
+        </div>
+        <label class="almashtirgich sahna-almash" title="Mikrofon doim ochiq: gapingiz tugashi avtomatik aniqlanadi">
+          <input type="checkbox" id="avtoAlmash" checked><span class="izi"></span><span>Qo'l bo'sh rejim</span>
+        </label>
+        <p class="sahna-izoh" id="sahnaIzoh">Gapirish uchun tugmani bosing yoki <kbd>Probel</kbd>ni bosib turing.</p>
+      </div>
+    </section>
+
+    <section class="suhbat" aria-label="Suhbat matni">
+      <ol class="xabarlar" id="xabarlar" aria-live="polite">
+        <li class="bosh-holat" id="boshHolat">
+          <p>Mijoz rolida gapiring yoki yozing — AI operator javob beradi.</p>
+          <p class="muted">Avval «Bilim bazasi»ga kompaniyangiz haqida ma'lumot kiriting, shunda AI narx va xizmatlarni to'g'ri aytadi.</p>
+        </li>
+      </ol>
+      <form class="yozish" id="yozishForma" autocomplete="off">
+        <input id="matnKirish" type="text" placeholder="Mijoz gapini yozing…" aria-label="Mijoz gapi">
+        <label class="almashtirgich" title="Matnli javoblarni ham ovozlashtirish">
+          <input type="checkbox" id="ttsAlmash"><span class="izi"></span><span>Ovozli javob</span>
+        </label>
+        <button class="tugma asosiy kichik" type="submit" aria-label="Yuborish"><svg><use href="#i-send"/></svg></button>
+      </form>
+    </section>
+
+    <aside class="panel">
+      <section>
+        <h2>Xizmatlar</h2>
+        <ul class="xizmatlar" id="xizmatlar">
+          <li data-x="gemini"><span class="nuqta"></span>Sun'iy intellekt <small id="modelNomi"></small></li>
+          <li data-x="stt"><span class="nuqta"></span>Ovozni tanish (STT)</li>
+          <li data-x="tts"><span class="nuqta"></span>Ovozli javob (TTS)</li>
+        </ul>
+      </section>
+      <section id="sipBolim" hidden>
+        <h2>Telefondan sinov (Zoiper)</h2>
+        <p class="sip-manzil">Server manzili: <code id="sipManzil">—</code>
+          <button class="tugma kichik" type="button" id="sipNusxa" title="Nusxa olish">Nusxa</button></p>
+        <p class="sip-holat" id="sipHolat"><span class="nuqta"></span><span>Telefon hali ulanmagan</span></p>
+      </section>
+      <section>
+        <h2>Shu qo'ng'iroq</h2>
+        <dl class="olchovlar">
+          <div><dt>Mijoz xabarlari</dt><dd id="olXabar">0</dd></div>
+          <div><dt>O'rtacha javob vaqti</dt><dd id="olKechikish">—</dd></div>
+          <div><dt>Oxirgi javob</dt><dd id="olOxirgi">—</dd></div>
+        </dl>
+      </section>
+      <section>
+        <h2>Tez iboralar</h2>
+        <div class="iboralar" id="iboralar">
+          <button type="button">Narxlaringiz qancha?</button>
+          <button type="button">Yetkazib berish bormi?</button>
+          <button type="button">Ish vaqtingiz qanday?</button>
+          <button type="button">Chegirma bormi?</button>
+          <button type="button">Jonli operator bilan gaplashmoqchiman</button>
+          <button type="button">Rahmat, xayr</button>
+        </div>
+      </section>
+    </aside>
+  </main>
+
+  <!-- ================= MIJOZLAR ================= -->
+  <main class="sahifa" id="sahifa-mijozlar" hidden>
+    <div id="mijozRoyxatKorinish">
+      <header class="sarlavha sarlavha-amal">
+        <h1>Mijozlar</h1>
+        <button class="tugma asosiy" type="button" id="mijozQoshTugma"><svg><use href="#i-plus"/></svg><span>Mijoz qo'shish</span></button>
+      </header>
+      <div class="asboblar">
+        <input type="search" id="mijozQidiruv" placeholder="Ism yoki telefon bo'yicha qidirish" aria-label="Mijozlarni qidirish">
+        <div class="filtr" id="mijozFiltr" role="group" aria-label="Holat bo'yicha saralash">
+          <button type="button" data-holat="" aria-pressed="true">Hammasi</button>
+          <button type="button" data-holat="lid" aria-pressed="false">Yangi lid</button>
+          <button type="button" data-holat="qiziqqan" aria-pressed="false">Qiziqqan</button>
+          <button type="button" data-holat="mijoz" aria-pressed="false">Mijoz</button>
+          <button type="button" data-holat="rad" aria-pressed="false">Rad etgan</button>
+        </div>
+      </div>
+      <div class="jadval-qobiq">
+        <table class="jadval">
+          <thead><tr><th>Ism</th><th>Telefon</th><th>Holat</th><th class="raqam">Qo'ng'iroqlar</th><th class="raqam">Ochiq murojaatlar</th><th>Oxirgi qo'ng'iroq</th></tr></thead>
+          <tbody id="mijozJadval"></tbody>
+        </table>
+      </div>
+    </div>
+    <div id="mijozTafsilot" hidden></div>
+  </main>
+
+  <!-- ================= MUROJAATLAR ================= -->
+  <main class="sahifa" id="sahifa-murojaatlar" hidden>
+    <header class="sarlavha sarlavha-amal">
+      <div>
+        <h1>Murojaatlar</h1>
+        <p class="muted">Qo'ng'iroqdan keyin AI kuzatuv kerak bo'lgan ishlarni shu yerga qo'shadi. Kartani boshqa ustunga sudrab holatini o'zgartiring.</p>
+      </div>
+      <button class="tugma asosiy" type="button" id="murojaatQoshTugma"><svg><use href="#i-plus"/></svg><span>Murojaat qo'shish</span></button>
+    </header>
+    <div class="doska" id="doska">
+      <section class="ustun" data-holat="yangi"><h2>Yangi <span class="son"></span></h2><ul></ul></section>
+      <section class="ustun" data-holat="jarayonda"><h2>Jarayonda <span class="son"></span></h2><ul></ul></section>
+      <section class="ustun" data-holat="hal_qilindi"><h2>Hal qilindi <span class="son"></span></h2><ul></ul></section>
+    </div>
+  </main>
+
+  <!-- ================= TARIX ================= -->
+  <main class="sahifa" id="sahifa-tarix" hidden>
+    <header class="sarlavha">
+      <h1>Suhbatlar tarixi</h1>
+      <dl class="stat-qator" id="statQator">
+        <div><dt>Bugun</dt><dd data-s="bugungi_qongiroqlar">0</dd></div>
+        <div><dt>Jami qo'ng'iroqlar</dt><dd data-s="jami_qongiroqlar">0</dd></div>
+        <div><dt>O'rtacha davomiylik</dt><dd data-s="ortacha_davomiylik_s">—</dd></div>
+        <div><dt>O'rtacha javob vaqti</dt><dd data-s="ortacha_kechikish_ms">—</dd></div>
+      </dl>
+    </header>
+    <div class="tarix">
+      <ul class="tarix-royxat" id="tarixRoyxat" aria-label="Qo'ng'iroqlar"></ul>
+      <section class="tarix-tafsilot" id="tarixTafsilot">
+        <p class="bosh-holat">Chapdan qo'ng'iroqni tanlang.</p>
+      </section>
+    </div>
+  </main>
+
+  <!-- ================= BILIM BAZASI ================= -->
+  <main class="sahifa" id="sahifa-bilim" hidden>
+    <header class="sarlavha">
+      <h1>Bilim bazasi</h1>
+      <p class="muted">AI operator faqat shu yerdagi ma'lumotlarga tayanadi. Bu yerda yo'q narsani so'rashsa, mutaxassis qayta bog'lanishini aytadi.</p>
+    </header>
+    <form class="bilim" id="bilimForma">
+      <div class="qator-2">
+        <label>Kompaniya nomi<input name="kompaniya_nomi" placeholder="Masalan: Tez Internet"></label>
+        <label>Operator ismi<input name="operator_ismi" placeholder="Masalan: Madina"></label>
+      </div>
+      <label>Salomlashish
+        <textarea name="salomlashish" rows="2"></textarea>
+        <small>Qo'ng'iroq boshlanganda AI aytadigan birinchi gap.</small>
+      </label>
+      <label>Kompaniya ma'lumotlari
+        <textarea name="kompaniya_malumoti" rows="11" placeholder="Xizmatlar va narxlar:
+Uy interneti 50 Mbit/s — oyiga 150 000 so'm
+Uy interneti 100 Mbit/s — oyiga 220 000 so'm
+
+Ulanish: 1-2 ish kuni ichida, bepul.
+Ish vaqti: dushanba–shanba, 9:00–18:00.
+Manzil: Toshkent, Chilonzor tumani."></textarea>
+        <small>Narxlar, xizmatlar, ish vaqti, manzil, yetkazib berish shartlari — mijozlar so'raydigan hamma narsa.</small>
+      </label>
+      <label>Qo'shimcha ko'rsatmalar
+        <textarea name="qoshimcha_korsatma" rows="4" placeholder="Masalan: Suhbat oxirida mijozning ismi va telefon raqamini so'ra."></textarea>
+      </label>
+      <label class="tor">Operator ovozi
+        <select name="ovoz_id" id="ovozTanlash"><option value="">Avtomatik (birinchi o'zbekcha ovoz)</option></select>
+        <small id="ovozIzoh">VoiceLab'dagi o'zbekcha ovozlar.</small>
+      </label>
+      <div class="forma-oxiri">
+        <button class="tugma asosiy" type="submit">Saqlash</button>
+        <span class="muted" id="saqlashHolat"></span>
+      </div>
+    </form>
+  </main>
+</div>
+
+<!-- ================= OYNALAR ================= -->
+<dialog class="oyna" id="mijozOyna" aria-labelledby="mijozOynaSarlavha">
+  <form method="dialog" id="mijozForma" class="oyna-forma">
+    <h2 id="mijozOynaSarlavha">Yangi mijoz</h2>
+    <label>Ism<input name="ism" placeholder="Masalan: Jasur Karimov"></label>
+    <label>Telefon<input name="telefon" type="tel" placeholder="+998 90 123 45 67"></label>
+    <label>Holat
+      <select name="holat">
+        <option value="lid">Yangi lid</option><option value="qiziqqan">Qiziqqan</option>
+        <option value="mijoz">Mijoz</option><option value="rad">Rad etgan</option>
+      </select>
+    </label>
+    <label>Izoh<textarea name="izoh" rows="3" placeholder="Mijoz haqida muhim narsalar"></textarea></label>
+    <div class="oyna-tugmalar">
+      <button class="tugma chiziqli" type="button" data-yop>Bekor qilish</button>
+      <button class="tugma asosiy" type="submit">Mijozni saqlash</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="oyna" id="murojaatOyna" aria-labelledby="murojaatOynaSarlavha">
+  <form method="dialog" id="murojaatForma" class="oyna-forma">
+    <h2 id="murojaatOynaSarlavha">Yangi murojaat</h2>
+    <label>Mavzu<input name="mavzu" required placeholder="Masalan: 100 Mbit internet ulash"></label>
+    <label>Mijoz<select name="mijoz_id"></select></label>
+    <div class="qator-2">
+      <label>Holat
+        <select name="holat">
+          <option value="yangi">Yangi</option><option value="jarayonda">Jarayonda</option><option value="hal_qilindi">Hal qilindi</option>
+        </select>
+      </label>
+      <label>Muddat<input name="muddat" type="date"></label>
+    </div>
+    <label>Keyingi qadam<input name="keyingi_qadam" placeholder="Masalan: Ertaga 10:00 da qayta qo'ng'iroq qilish"></label>
+    <label>Xulosa<textarea name="xulosa" rows="3"></textarea></label>
+    <p class="oyna-havola" id="murojaatQongiroq" hidden></p>
+    <div class="oyna-tugmalar">
+      <button class="tugma xavfli" type="button" id="murojaatOchir" hidden><svg><use href="#i-trash"/></svg><span>O'chirish</span></button>
+      <span class="bosh-joy"></span>
+      <button class="tugma chiziqli" type="button" data-yop>Bekor qilish</button>
+      <button class="tugma asosiy" type="submit">Murojaatni saqlash</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="bildirishnomalar" id="bildirishnomalar" aria-live="assertive"></div>
+
+<script src="/static/app.js?v=10"></script>
+<script src="/static/crm.js?v=10"></script>
+</body>
+</html>

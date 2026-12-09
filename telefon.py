@@ -1,0 +1,554 @@
+"""Telefon liniyasi: Asterisk AudioSocket ko'prigi.
+
+Asterisk kiruvchi qo'ng'iroqni qabul qiladi va AudioSocket() orqali ovozni shu TCP serverga uzatadi.
+Bu yerda brauzerdagi bilan bir xil Qongiroq mantiqi ishlaydi; farqi — mijoz gapi qayerda boshlanib,
+qayerda tugashini server o'zi aniqlaydi (VAD) va javob audiosi telefon formatida qaytariladi.
+
+AudioSocket protokoli (har bir paket): 1 bayt tur + 2 bayt uzunlik (big-endian) + ma'lumot
+  0x00 — qo'ng'iroq tugadi          0x01 — UUID (16 bayt)
+  0x10 — audio: 8 kHz, 16-bit, mono  0xff — xato
+Audio 20 ms lik bo'laklarda (320 bayt) keladi va shunday bo'laklarda real vaqt tezligida qaytariladi.
+
+Qo'ng'iroq qilgan raqam UUID ning oxirgi 12 xonasida keladi (asterisk/extensions.conf ga qarang):
+  1234abcd-...-000998901234567  ->  +998 90 123 45 67
+"""
+
+from __future__ import annotations
+
+import array
+import asyncio
+import collections
+import io
+import logging
+import math
+import os
+import struct
+import time
+import uuid
+import wave
+
+import db
+import live
+from services import mijoz_tarixini_tekshirish
+from qongiroq import JIMLIK_GAPLARI, Qongiroq, avto_tahlilni_boshla
+
+log = logging.getLogger("voice-call-center")
+
+AUDIOSOCKET_HOST = os.getenv("AUDIOSOCKET_HOST", "127.0.0.1")
+AUDIOSOCKET_PORT = int(os.getenv("AUDIOSOCKET_PORT") or 9092)
+
+TUR_TUGADI, TUR_UUID, TUR_AUDIO, TUR_XATO = 0x00, 0x01, 0x10, 0xFF
+HZ = 8000
+KADR_BAYT = 320          # 20 ms * 8000 Hz * 2 bayt
+KADR_S = 0.02
+JIMLIK_S = 10.0          # mijoz shuncha jim qolsa, operator "Meni eshityapsizmi?" deydi
+AKS_KARRA = 0.35         # karnay aks-sadosi operator ovozining ko'pi bilan shuncha qismi deb hisoblanadi
+AKS_KADRLAR = 20         # aks-sado tarmoq orqali kechikib qaytadi: oxirgi 400 ms dagi eng baland kadr olinadi
+NUTQ_RMS = 500           # Live rejimida: shundan baland kadr mijoz gapi hisoblanadi (kechikish va jimlik uchun)
+
+
+# --- Audio o'zgartirish ------------------------------------------------------
+
+
+def wav_dan_8k(wav_bayt: bytes) -> bytes:
+    """TTS WAV (odatda 24 kHz) -> telefon uchun 8 kHz, 16-bit, mono xom PCM."""
+    with wave.open(io.BytesIO(wav_bayt)) as w:
+        hz, kanal, kenglik = w.getframerate(), w.getnchannels(), w.getsampwidth()
+        xom = w.readframes(w.getnframes())
+    if kenglik != 2:
+        raise ValueError(f"Kutilmagan audio formati: {kenglik * 8}-bit")
+    s = array.array("h", xom)
+    if kanal > 1:  # stereo bo'lsa, birinchi kanal
+        s = s[::kanal]
+    if hz == HZ:
+        return s.tobytes()
+    if hz % HZ == 0:
+        # Butun karrali (24 kHz -> 8 kHz): 3,4 kHz past chastota filtri bilan siyraklashtirish (xirillamasin)
+        return live.Pasaytirgich(hz // HZ, hz)(s.tobytes() + bytes(live.Pasaytirgich.KOEFF * 2))
+
+    # Chastotani tushirishdan oldin oddiy past chastota filtri (aliasing bo'lmasin), keyin chiziqli interpolyatsiya
+    nisbat = hz / HZ
+    k = max(1, round(nisbat))
+    if k > 1:
+        yigindi, filtr = 0, array.array("h")
+        for i, x in enumerate(s):
+            yigindi += x
+            if i >= k:
+                yigindi -= s[i - k]
+            filtr.append(yigindi // min(i + 1, k))
+        s = filtr
+    n = int(len(s) / nisbat)
+    natija = array.array("h", bytes(2 * n))
+    for i in range(n):
+        j = i * nisbat
+        j0 = int(j)
+        j1 = min(j0 + 1, len(s) - 1)
+        natija[i] = int(s[j0] + (s[j1] - s[j0]) * (j - j0))
+    return natija.tobytes()
+
+
+def pcm_dan_wav(pcm: bytes, hz: int = HZ) -> bytes:
+    b = io.BytesIO()
+    with wave.open(b, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(hz)
+        w.writeframes(pcm)
+    return b.getvalue()
+
+
+def uuid_dan_raqam(u: uuid.UUID) -> str:
+    """UUID oxirgi 12 xonasidagi raqam (dialplan shunday yozadi). Raqam bo'lmasa — bo'sh."""
+    oxiri = str(u).split("-")[-1].lstrip("0")
+    if not oxiri.isdigit() or len(oxiri) < 9:
+        return ""
+    if len(oxiri) == 9:  # ba'zi operatorlar raqamni 998 siz yuboradi: 901234567
+        oxiri = "998" + oxiri
+    return "+" + oxiri
+
+
+# --- Nutqni ajratish (VAD) ---------------------------------------------------
+
+
+class NutqAjratgich:
+    """20 ms kadrlarda mijoz gapi qachon boshlanib, qachon tugaganini aniqlaydi (energiya bo'yicha).
+
+    Brauzerdagi qo'l bo'sh rejim bilan bir xil mantiq. kadr() hodisa qaytaradi:
+      "boshlandi" — mijoz gapira boshladi (operatorni bo'lish uchun)
+      bytes       — gap tugadi: butun gapning PCM baytlari
+    """
+
+    BOSHLASH_MS = 140      # shuncha "ovozli" vaqt to'plansa — nutq boshlandi
+    BOLISH_MS = 300        # operator gapirayotganda bo'lish uchun ko'proq (aks-sado bo'lishni boshlab yubormasin)
+    JIMLIK_MS = 1000
+    OLDIN_MS = 500         # gap boshidan oldingi qism ham yuboriladi (birinchi bo'g'in kesilmasin)
+    MIN_NUTQ_MS = 250      # bundan qisqasi (taqillash) yuborilmaydi; "Xayr!" ~0,3 s
+    MAKS_MS = 25000
+    MIN_CHEGARA = 350      # int16 RMS: telefon liniyasidagi sokin shovqin odatda 30-150
+    IJRO_CHEGARA = 450     # operator gapirayotganda eng past chegara
+    # Yaqin ovoz filtri: mijoz telefonga yaqin gapiradi, televizor va yondagi odamlar esa ancha past
+    # eshitiladi. Mijoz ovozining odatiy darajasi o'rganiladi va undan ancha past ovoz "gap" hisoblanmaydi.
+    YAQIN_KARRA = 0.2      # mijoz gapidagi eng baland kadrning shuncha qismidan past ovoz — fon
+    YAQIN_MAKS = 2500      # chegara bundan oshmaydi (mijoz bir marta baqirgan bo'lsa ham)
+    # Zoiper karnay bilan gaplashilsa, operator ovozi mikrofonga qaytadi (aks-sado). Bo'lish chegarasi
+    # biz yuborayotgan ovoz darajasiga qarab ko'tariladi (telefon.AKS_KARRA): aks-sado o'zini
+    # "mijoz gapi" deb operatorni to'xtatib qo'ymasin.
+
+    def __init__(self) -> None:
+        self.shovqin = 100.0
+        self.ekho = 0.0                # oxirgi kadrdagi aks-sado chegarasi (log uchun)
+        self.kalibr_ms = 300
+        self.nutq = False
+        self.boshida_ijroda = False
+        self.cho_qqi = 0.0             # gapdagi eng baland kadr
+        self.mijoz_daraja = 0.0        # mijoz gaplaridagi eng baland kadrlarning o'rtachasi
+        self.sabab = ""
+        self.yuqori_ms = self.past_ms = self.nutq_ms = 0
+        self.oldingi: list[bytes] = []
+        self.kadrlar: list[bytes] = []
+
+    def tozala(self) -> None:
+        self.nutq = False
+        self.yuqori_ms = self.past_ms = self.nutq_ms = 0
+        self.oldingi, self.kadrlar = [], []
+
+    def kadr(self, pcm: bytes, ijroda: bool, aks: float = 0.0) -> str | bytes | None:
+        """aks — operator ovozining kutilgan aks-sado darajasi (ijroda bo'lganda)."""
+        s = array.array("h", pcm[: len(pcm) // 2 * 2])
+        if not s:
+            return None
+        rms = math.sqrt(sum(x * x for x in s) / len(s))
+        ms = len(s) / HZ * 1000
+
+        if self.kalibr_ms > 0:
+            self.kalibr_ms -= ms
+            self.shovqin += (rms - self.shovqin) * 0.2
+            return None
+        self.ekho = aks if ijroda else 0.0
+        if ijroda:
+            chegara = max(self.shovqin * 3.5, self.IJRO_CHEGARA, aks)
+        else:
+            chegara = max(self.shovqin * 3.5, self.MIN_CHEGARA)
+        if not self.nutq and self.mijoz_daraja:  # fondagi past ovozlar gap boshlamaydi
+            chegara = max(chegara, min(self.mijoz_daraja * self.YAQIN_KARRA, self.YAQIN_MAKS))
+
+        if not self.nutq:
+            self.oldingi.append(pcm)
+            while len(self.oldingi) * ms > self.OLDIN_MS:
+                self.oldingi.pop(0)
+            # Nutqda bo'g'inlar orasida qisqa pasayishlar bo'ladi: ular hisobni nolga tushirmaydi,
+            # faqat sekin kamaytiradi. Uzoq jimlik esa hisobni tez nolga tushiradi.
+            if rms > chegara:
+                self.yuqori_ms += ms
+            elif rms < chegara * 0.5:  # bo'g'inlar orasidagi pauza: hisob sekin kamayadi
+                self.yuqori_ms = max(0.0, self.yuqori_ms - ms * 0.4)
+            if not ijroda:  # pasayishiga tez, ko'tarilishiga sekin moslashadi
+                self.shovqin = max(20.0, self.shovqin + (rms - self.shovqin) * (0.1 if rms < self.shovqin else 0.01))
+            if self.yuqori_ms >= (self.BOLISH_MS if ijroda else self.BOSHLASH_MS):
+                self.nutq = True
+                self.boshida_ijroda = ijroda
+                self.cho_qqi = rms
+                self.kadrlar, self.oldingi = self.oldingi, []
+                self.nutq_ms = len(self.kadrlar) * ms
+                self.past_ms = self.yuqori_ms = 0
+                return "boshlandi"
+            return None
+
+        self.kadrlar.append(pcm)
+        self.nutq_ms += ms
+        self.cho_qqi = max(self.cho_qqi, rms)
+        self.past_ms = 0 if rms > chegara * 0.5 else self.past_ms + ms
+        if self.past_ms >= self.JIMLIK_MS or self.nutq_ms >= self.MAKS_MS:
+            self.sabab = "jimlik" if self.past_ms >= self.JIMLIK_MS else "juda uzun"
+            kadrlar, nutq_ms, past_ms = self.kadrlar, self.nutq_ms, self.past_ms
+            self.tozala()
+            if nutq_ms - past_ms < self.MIN_NUTQ_MS:
+                return None  # yo'tal, taqillash
+            if nutq_ms - past_ms > 600:  # haqiqiy gap: mijoz ovozi darajasini yangilaymiz
+                d = self.mijoz_daraja
+                self.mijoz_daraja = self.cho_qqi if not d else d * 0.7 + self.cho_qqi * 0.3
+            kesish = max(0, int((past_ms - 200) / ms))  # oxirgi jimlikning 200 ms dan ortig'i kerak emas
+            return b"".join(kadrlar[: len(kadrlar) - kesish] if kesish else kadrlar)
+        return None
+
+
+# --- Telefon qo'ng'irog'i ----------------------------------------------------
+
+
+class TelefonQongiroq(Qongiroq):
+    """Telefon liniyasidagi bitta qo'ng'iroq (transportdan mustaqil).
+
+    Voris klass kadr_yubor() va goshakni_qoy() ni amalga oshiradi, kelgan har bir audio
+    bo'lakni kadr_keldi() ga beradi va tingla() da qo'ng'iroq tugaguncha kutadi.
+    """
+
+    DOIMIY_OQIM = False  # True: ovoz bo'lmaganda ham jimlik kadrlari yuboriladi (RTP uchun)
+
+    def __init__(self, raqam: str):
+        super().__init__("telefon", ovozli=True, telefon=raqam)
+        self.vad = NutqAjratgich()
+        self._buyurtmalar: str | None = None
+        self.bekor = False               # SIP: javob berilmasdan qo'ng'iroq bekor qilindi (CANCEL)
+        self.ijro = bytearray()          # mijozga eshittirilishi kerak bo'lgan 8 kHz PCM
+        self.bekor_n = -1                # mijoz bo'lgan javobning kechikkan audiosi tashlanadi
+        self.yakun_sababi: str | None = None
+        self.yakun_kechiktir = 0.0       # Live: xayrlashuv ovozi kelib ulgursin
+        self.oxirgi_faollik = time.monotonic()
+        self.tugadi = False
+        self.live: live.LiveSuhbat | None = None          # Gemini Live rejimi (None — oddiy STT/LLM/TTS)
+        self._live_suhbatlar: list[live.LiveSuhbat] = []  # oxirida yopish uchun
+        self._pasaytir = live.Pasaytirgich(live.CHIQISH_HZ // HZ)
+        self._chiqish_rms: collections.deque[float] = collections.deque(maxlen=AKS_KADRLAR)  # yuborilgan ovoz
+
+    async def kadr_yubor(self, pcm: bytes) -> None:
+        raise NotImplementedError
+
+    async def goshakni_qoy(self) -> None:
+        raise NotImplementedError
+
+    async def tingla(self) -> None:
+        raise NotImplementedError
+
+    def sozlamalar(self) -> dict:
+        s = dict(super().sozlamalar())
+        if self.telefon:
+            mijoz = db.mijoz_telefon_boyicha(self.telefon)
+            haqida = [f"Telefon raqami ma'lum: {db.telefon_formatla(self.telefon)}. Raqamini so'rama."]
+            if mijoz and mijoz.get("ism"):
+                haqida.append(f"Bu mijoz avval murojaat qilgan, ismi: {mijoz['ism']}. Ismini qayta so'rama.")
+            # Buyurtmalar tarixi qo'ng'iroq boshida bir marta olinadi: AI uni o'zi so'rab vaqt yo'qotmasin
+            if self._buyurtmalar is None:
+                try:
+                    self._buyurtmalar = mijoz_tarixini_tekshirish(self.telefon)
+                except Exception as e:
+                    log.warning("Telefon #%d: buyurtmalar tarixi olinmadi: %s", self.id, e)
+                    self._buyurtmalar = ""
+            if self._buyurtmalar:
+                s["tarix_tekshirildi"] = "1"
+                haqida.append(
+                    f"Buyurtmalar tarixi (allaqachon tekshirilgan, mijoz_tarixini_tekshirish ni chaqirma): {self._buyurtmalar} "
+                    "Bu ma'lumotni o'z-o'zidan aytma, faqat suhbatga kerak bo'lganda foydalan."
+                )
+            s["mijoz_haqida"] = "\n".join(haqida)
+        return s
+
+    # Brauzer uchun mo'ljallangan xabarlardan telefonda faqat "yakun" kerak
+    async def json(self, **data) -> None:
+        tur = data.get("type")
+        if tur == "yakun":
+            self.yakun_sababi = data.get("sabab") or "xayrlashuv"
+        elif tur == "xato":
+            log.warning("Telefon #%d: %s", self.id, data.get("text"))
+        elif tur in ("stt", "javob"):
+            x = data.get("xabar") or {}
+            log.info("Telefon #%d %s: %s", self.id, x.get("rol"), x.get("matn"))
+
+    async def audio_yubor(self, audio: bytes, n: int) -> None:
+        if n <= self.bekor_n:
+            return
+        pcm = await asyncio.to_thread(wav_dan_8k, audio)
+        if n > self.bekor_n:
+            self.ijro.extend(pcm)
+            self.oxirgi_faollik = time.monotonic()
+
+    def ijroda(self) -> bool:
+        return bool(self.ijro)
+
+    def band(self) -> bool:
+        """Javob tayyorlanmoqda yoki aytilmoqda."""
+        if self.live:
+            return bool(self.ijro) or self.live.gapiryapti or time.monotonic() - self.live.oxirgi_ovoz < 1.0
+        return bool(self.ijro) or bool(self.javobdagilar) or bool(self.vazifa and not self.vazifa.done())
+
+    def mijoz_gapiryapti(self) -> bool:
+        if self.live and not live.QOLDA:
+            return time.monotonic() - self.live.oxirgi_nutq < 0.8
+        return self.vad.nutq
+
+    def _yakun_tayyor(self) -> bool:
+        return bool(self.yakun_sababi) and not self.band() and time.monotonic() >= self.yakun_kechiktir
+
+    async def _jimlikda(self) -> None:
+        """Mijoz uzoq jim qoldi: avval so'raymiz, yana jim qolsa xayrlashib go'shakni qo'yamiz."""
+        if not self.live:
+            await self.boshla(self.jimlik)
+            return
+        n = self.jimlik_soni
+        self.jimlik_soni += 1
+        if n == 0:
+            await self.live.ayt("[Mijoz 10 soniyadan beri jim. Unga faqat «Meni eshityapsizmi?» de.]")
+        else:
+            await self.live.ayt(
+                "[Mijoz hali ham jim. Aloqa uzilganga o'xshashini ayt, savollari bo'lsa qayta qo'ng'iroq "
+                "qilishini so'rab xayrlash.]"
+            )
+            self.yakun_sababi = "jimlik"
+            self.yakun_kechiktir = time.monotonic() + 4  # AI xayrlashib ulgursin
+
+    async def ijrochi(self) -> None:
+        """Navbatdagi audioni har 20 ms da bittadan kadr qilib yuboradi; jimlik va yakunni kuzatadi."""
+        jim_kadr = bytes(KADR_BAYT)
+        keyingi = time.monotonic()
+        while not self.tugadi:
+            if self.ijro:
+                kadr = bytes(self.ijro[:KADR_BAYT])
+                del self.ijro[:KADR_BAYT]
+                s = array.array("h", kadr[: len(kadr) // 2 * 2])
+                self._chiqish_rms.append(math.sqrt(sum(x * x for x in s) / len(s)) if s else 0.0)
+                await self.kadr_yubor(kadr.ljust(KADR_BAYT, b"\0"))
+                if not self.ijro:
+                    self.oxirgi_faollik = time.monotonic()
+            else:
+                self._chiqish_rms.append(0.0)
+                if self.DOIMIY_OQIM:
+                    await self.kadr_yubor(jim_kadr)
+                if self._yakun_tayyor():
+                    await asyncio.sleep(0.4)  # oxirgi so'z kesilib qolmasin
+                    log.info("Telefon #%d: qo'ng'iroq yakunlandi (%s)", self.id, self.yakun_sababi)
+                    await self.goshakni_qoy()
+                    return
+                if (
+                    not self.band()
+                    and not self.mijoz_gapiryapti()
+                    and not self.yakun_sababi
+                    and time.monotonic() - self.oxirgi_faollik > JIMLIK_S
+                    and self.jimlik_soni < len(JIMLIK_GAPLARI)
+                ):
+                    self.oxirgi_faollik = time.monotonic()
+                    await self._jimlikda()
+
+            keyingi += KADR_S
+            kutish = keyingi - time.monotonic()
+            if kutish > 0:
+                await asyncio.sleep(kutish)
+            else:
+                keyingi = time.monotonic()  # orqada qolsak, tutib olishga urinmaymiz
+
+    async def kadr_keldi(self, pcm: bytes) -> None:
+        """Mijozdan kelgan 8 kHz PCM bo'lagi: gap boshlanishi va tugashini kuzatadi."""
+        if self.live and live.QOLDA:  # Live: gap chegarasini o'zimiz aniqlab, faqat nutqni yuboramiz
+            await self._live_kadr(pcm)
+            return
+        if self.live:  # Live (avto): ovoz uzluksiz oqim, gap chegarasini Gemini o'zi aniqlaydi
+            s = array.array("h", pcm[: len(pcm) // 2 * 2])
+            if s and math.sqrt(sum(x * x for x in s) / len(s)) > NUTQ_RMS:
+                self.live.oxirgi_nutq = self.oxirgi_faollik = time.monotonic()
+            await self.live.audio(live.yuqorilat(pcm, live.KIRISH_HZ // HZ))
+            return
+        hodisa = self.vad.kadr(pcm, self.ijroda(), aks=max(self._chiqish_rms, default=0) * AKS_KARRA)
+        if hodisa == "boshlandi":
+            self.yakun_sababi = None  # xayrlashuvdan keyin ham gapirsa, suhbat davom etadi
+            if self.band():  # mijoz operatorni bo'ldi
+                self.bekor_n = self.navbat
+                self.ijro.clear()
+                await self.toxtat()
+        elif isinstance(hodisa, bytes):
+            self.oxirgi_faollik = time.monotonic()
+            wav = pcm_dan_wav(hodisa)
+            await self.boshla(lambda oldingi, wav=wav: self.audio_keldi(wav, oldingi))
+
+    async def _live_kadr(self, pcm: bytes) -> None:
+        oldin = self.vad.nutq
+        hodisa = self.vad.kadr(pcm, ijroda=self.band(), aks=max(self._chiqish_rms, default=0) * AKS_KARRA)
+        k = live.KIRISH_HZ // HZ
+        if hodisa == "boshlandi":
+            v = self.vad
+            log.info(
+                "Telefon #%d: mijoz gapira boshladi%s (shovqin %d, aks-sado %d)",
+                self.id, " — AI gapirayotganda" if v.boshida_ijroda else "", v.shovqin, v.ekho,
+            )
+            self.yakun_sababi = None  # xayrlashuvdan keyin ham gapirsa, suhbat davom etadi
+            self.oxirgi_faollik = time.monotonic()
+            await self.live.nutq_boshlandi()
+            await self.live.audio(live.yuqorilat(b"".join(self.vad.kadrlar), k))  # gap boshidan oldingi qism
+        elif oldin:
+            await self.live.audio(live.yuqorilat(pcm, k))
+            if not self.vad.nutq:  # gap tugadi (yoki qisqa shovqin edi)
+                log.info("Telefon #%d: mijoz gapi tugadi (%s, eng baland %d)", self.id, self.vad.sabab, self.vad.cho_qqi)
+                self.oxirgi_faollik = time.monotonic()
+                await self.live.nutq_tugadi()
+
+    # --- Gemini Live hodisalari (live.py ga qarang) ---------------------------------
+
+    async def tayyorla(self) -> None:
+        """Go'shak ko'tarilishidan oldin chaqiriladi: Live ulanishi ochiladi va salom tayyorlana boshlaydi.
+        Salom ovozi navbatda turadi va go'shak ko'tarilishi bilan eshittiriladi."""
+        if live.yoqilganmi() and not self._live_suhbatlar:
+            self.vad.JIMLIK_MS = live.LIVE_JIMLIK_MS  # Live tez javob beradi: gap tugashini kamroq kutamiz
+            await self._live_och()
+            if self.live and not await self._live_salomlash():
+                self.live = None
+
+    async def _live_och(self) -> None:
+        suhbat = live.LiveSuhbat(self, self.sozlamalar())
+        self._live_suhbatlar.append(suhbat)
+        try:
+            await suhbat.ochish()
+        except Exception as e:
+            log.warning("Telefon #%d: Gemini Live ulanmadi, oddiy rejim ishlatiladi: %s %s", self.id, type(e).__name__, e)
+            return
+        self.live = suhbat
+        log.info("Telefon #%d: Gemini Live rejimi (%s)", self.id, live.LIVE_MODEL)
+
+    async def _live_salomlash(self) -> bool:
+        salom = self.sozlamalar().get("salomlashish") or db.STANDART_SOZLAMALAR["salomlashish"]
+        try:
+            await self.live.ayt(f"[Qo'ng'iroq boshlandi. Mijozga aynan shu so'zlar bilan salom ber: «{salom}»]")
+            return True
+        except Exception as e:
+            await self.live_uzildi(e)
+            return False
+
+    async def live_ovoz(self, pcm24: bytes) -> None:
+        self.ijro.extend(self._pasaytir(pcm24))
+        self.oxirgi_faollik = time.monotonic()
+
+    async def live_bolindi(self) -> None:
+        self.ijro.clear()
+
+    async def live_mijoz(self, matn: str) -> None:
+        await self.json(type="stt", xabar=self._mijoz_gapi(matn, "ovoz"))
+
+    async def live_operator(self, matn: str, kechikish: int | None, bolindi: bool) -> None:
+        self.tarix.append({"role": "operator", "content": matn})
+        await self.json(type="javob", n=0, xabar=db.xabar_qosh(self.id, "operator", matn, "ovoz", kechikish))
+
+    async def live_tugatish(self) -> None:
+        self.yakun_sababi = "xayrlashuv"
+        self.yakun_kechiktir = time.monotonic() + 1.5
+
+    async def live_uzildi(self, xato: Exception) -> None:
+        log.warning("Telefon #%d: Gemini Live uzildi, oddiy rejimga o'tildi: %s", self.id, xato)
+        self.live = None
+        self.ijro.clear()
+
+    async def yurit(self) -> None:
+        """Qo'ng'iroqni boshidan oxirigacha olib boradi va oxirida CRM tahlilini boshlaydi."""
+        log.info("Telefon #%d: qo'ng'iroq keldi %s", self.id, self.telefon or "(raqam noma'lum)")
+        ijrochi = tinglovchi = None
+        try:
+            await self.tayyorla()
+            if not self.live:
+                await self.boshla(lambda _: self.salomlash())
+            ijrochi = asyncio.create_task(self.ijrochi())
+            tinglovchi = asyncio.create_task(self.tingla())
+            await asyncio.wait({ijrochi, tinglovchi}, return_when=asyncio.FIRST_COMPLETED)
+            for v in (ijrochi, tinglovchi):
+                if v.done() and not v.cancelled() and v.exception():
+                    e = v.exception()
+                    if not isinstance(e, (asyncio.IncompleteReadError, ConnectionError)):
+                        log.error("Telefon #%d: xato", self.id, exc_info=e)
+        finally:
+            self.tugadi = True
+            for v in (ijrochi, tinglovchi):
+                if v:
+                    v.cancel()
+            await asyncio.gather(*(v for v in (ijrochi, tinglovchi) if v), return_exceptions=True)
+            await self.toxtat(hammasi=True)
+            for suhbat in self._live_suhbatlar:
+                await suhbat.yopish()
+            if db.qongiroq_tugat(self.id):
+                log.info("Telefon #%d yakunlandi, AI tahlili boshlandi", self.id)
+                avto_tahlilni_boshla(self.id)
+
+
+# --- Asterisk AudioSocket ------------------------------------------------------
+
+
+class AudioSocketQongiroq(TelefonQongiroq):
+    """Asterisk AudioSocket() orqali kelgan qo'ng'iroq."""
+
+    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, raqam: str):
+        self.reader, self.writer = reader, writer
+        super().__init__(raqam)
+
+    async def _paket(self, tur: int, malumot: bytes = b"") -> None:
+        self.writer.write(struct.pack(">BH", tur, len(malumot)) + malumot)
+        await self.writer.drain()
+
+    async def kadr_yubor(self, pcm: bytes) -> None:
+        await self._paket(TUR_AUDIO, pcm)
+
+    async def goshakni_qoy(self) -> None:
+        await self._paket(TUR_TUGADI)
+
+    async def tingla(self) -> None:
+        while True:
+            tur, uzunlik = struct.unpack(">BH", await self.reader.readexactly(3))
+            malumot = await self.reader.readexactly(uzunlik) if uzunlik else b""
+            if tur == TUR_TUGADI:
+                return
+            if tur == TUR_XATO:
+                log.warning("Telefon #%d: Asterisk xatosi %s", self.id, malumot.hex())
+                return
+            if tur == TUR_AUDIO:
+                await self.kadr_keldi(malumot)
+
+
+async def _ulanish(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    try:
+        tur, uzunlik = struct.unpack(">BH", await reader.readexactly(3))
+        malumot = await reader.readexactly(uzunlik)
+        if tur != TUR_UUID or uzunlik != 16:
+            log.warning("AudioSocket: birinchi paket UUID emas (tur=%#x)", tur)
+            return
+        await AudioSocketQongiroq(reader, writer, uuid_dan_raqam(uuid.UUID(bytes=malumot))).yurit()
+    except (asyncio.IncompleteReadError, ConnectionError):
+        pass  # go'shak qo'yildi
+    except Exception:
+        log.exception("Telefon qo'ng'irog'ida kutilmagan xato")
+    finally:
+        writer.close()
+
+
+async def ishga_tushir() -> asyncio.base_events.Server | None:
+    """AudioSocket serverini ishga tushiradi (Asterisk shu manzilga ulanadi)."""
+    if os.getenv("AUDIOSOCKET_OCHIQ", "1") == "0":
+        return None
+    try:
+        server = await asyncio.start_server(_ulanish, AUDIOSOCKET_HOST, AUDIOSOCKET_PORT)
+    except OSError as e:
+        log.warning("Telefon ko'prigi ishga tushmadi (%s:%d): %s", AUDIOSOCKET_HOST, AUDIOSOCKET_PORT, e)
+        return None
+    log.info("Telefon ko'prigi (Asterisk AudioSocket) tinglayapti: %s:%d", AUDIOSOCKET_HOST, AUDIOSOCKET_PORT)
+    return server

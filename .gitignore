@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+.env
+data/
+ovoz-namunalar/
+logs/
+*.db
+*.db-journal
+.DS_Store
+.claude/
+*.pyc

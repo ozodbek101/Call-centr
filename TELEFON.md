@@ -1,0 +1,171 @@
+# Telefon raqamini ulash
+
+Mijoz oddiy telefondan qo'ng'iroq qiladi — AI operator javob beradi, suhbat va mijoz CRMga yoziladi.
+
+```
+Mijoz → sizning mobil raqamingiz → (yo'naltirish) → 71 raqam (SIP provayder)
+      → server: Asterisk → Sado (telefon.py) → STT → AI → TTS → mijozga ovoz
+```
+
+Kodda hammasi tayyor va simulyatorda sinalgan:
+
+- `telefon.py` — Asterisk ko'prigi (AudioSocket, 127.0.0.1:9092). Sado ishga tushganda o'zi ochiladi.
+- Mijoz gapi qayerda tugashini server o'zi aniqlaydi, operatorni bo'lish mumkin. Xayrlashuvda yoki uzoq jimlikda go'shak o'zi qo'yiladi.
+- Qo'ng'iroq qilgan raqam CRMga yoziladi. AI raqamni so'ramaydi. Avval qo'ng'iroq qilgan mijozning ismini biladi.
+- `asterisk/` — Asterisk sozlamalari va serverdagi xizmat fayli.
+
+## Tekin sinov: Wi-Fi + Zoiper (server va raqamsiz)
+
+Sado'ning ichida kichik sinov SIP serveri bor. Telefoningizdagi Zoiper shu Mac'ga Wi-Fi orqali qo'ng'iroq qiladi. Bu bepul va 5 daqiqada ishlaydi.
+
+1. `.env` da `SINOV_SIP=1` bo'lsin va Sado'ni ishga tushiring. Logda manzil chiqadi: `Sinov SIP server: Zoiper'da server manzili 192.168.x.x:5060`.
+2. Telefon va Mac **bitta Wi-Fi** da bo'lsin. Mehmon (guest) Wi-Fi'da qurilmalar bir-birini ko'rmaydi.
+3. Telefonga **Zoiper** (yoki Linphone) o'rnating. Yangi hisob → SIP:
+   - Foydalanuvchi: `sinov` (istalgan nom)
+   - Parol: istalgan narsa (sinov serveri parol tekshirmaydi)
+   - Domain / server: logdagi manzil, masalan `192.168.1.5:5060`
+   - Transport: UDP
+4. Istalgan raqamni tering (masalan `100`). AI operator salom beradi.
+5. Mac «Python kiruvchi ulanishlarga ruxsat berilsinmi?» deb so'rasa: **Ruxsat berish**.
+
+Cheklovlar: faqat shu Wi-Fi tarmog'ida ishlaydi. Parol yo'q, shuning uchun jamoat Wi-Fi'da yoqib qo'ymang. Ish tugagach `.env` da `SINOV_SIP=0` qiling.
+
+## Jonli rejim (Gemini Live)
+
+`.env` da `SUHBAT_REJIMI=live` bo'lsa, ovoz to'g'ridan-to'g'ri Gemini Live'ga oqim bo'lib boradi va AI ovoz bilan javob beradi. Mijoz gapi tugagandan javobgacha odatda ~1 soniya ketadi (oddiy rejimda 4–9 s).
+
+- Telefon (Zoiper, Asterisk) va brauzer qo'ng'iroqlari ikkalasi ham shu rejimda ishlaydi.
+- Live ulanmasa yoki uzilsa, qo'ng'iroq o'zi oddiy rejimga (STT → AI → TTS) o'tadi.
+- Mijoz gapi qachon tugaganini brauzer va server o'zi aniqlaydi: 0,7 s jimlik — gap tugadi. Gemini'ning o'z aniqlagichiga qaytish: `LIVE_VAD=avto` (tavsiya etilmaydi: gap orasidagi pauzada javob berib yuboradi).
+- Model va ovozni almashtirish: `LIVE_MODEL=gemini-4-live`, `LIVE_OVOZ=Kore`.
+- Oddiy rejimga qaytish: `SUHBAT_REJIMI=` (bo'sh) qilib, serverni qayta ishga tushiring.
+
+## Telegram bot: buyurtmani rasmiylashtirish
+
+AI telefonda mahsulot, ism va telefon raqamini oladi (raqamni qaytarib aytib tasdiqlatadi) va buyurtmani CRM'ga yozadi.
+Keyin mijozni Telegram botga yo'naltiradi. Botda mijoz:
+
+1. «📱 Raqamni yuborish» tugmasini bosadi (Telegram raqamni o'zi tasdiqlaydi, begona buyurtmani ko'rib bo'lmaydi);
+2. buyurtma ma'lumotlarini tasdiqlaydi yoki ismini tuzatadi, xohlasa bekor qiladi;
+3. manzilni yozadi yoki joylashuvni yuboradi (avvalgi manzilni ham tanlash mumkin), yetkazib berish vaqtini tanlaydi;
+4. to'lov usulini tanlaydi: yetkazilganda naqd yoki karta; Click/Payme sozlangan bo'lsa, onlayn to'lov tugmasi chiqadi.
+
+Shundan keyin buyurtma «tasdiqlangan» bo'ladi. CRM'da holat (yo'lda, yetkazildi...) yoki to'lov o'zgarsa,
+bot mijozga o'zi xabar yuboradi.
+
+- Sozlash: `../Proekt/.env` da `TELEGRAM_BOT_TOKEN`. Bot Sado server bilan birga ishga tushadi.
+- Menejerga xabar: `TELEGRAM_CHAT_ID` ga menejer (yoki guruh) chat ID sini yozing.
+- Onlayn to'lov: `CLICK_*` yoki `PAYME_*` qiymatlari.
+- Botni o'chirish: `TELEGRAM_BOT=0`.
+- Bitta token bilan faqat bitta server ishlashi mumkin: ikkinchisi ishga tushsa, Telegram xato beradi.
+
+## Kerakli narsalar
+
+| Nima | Izoh |
+|---|---|
+| **VPS server** | Ubuntu 24.04, 1 GB RAM yetadi, ochiq (public) IP manzil. Toshkentdagi data-markaz bo'lsa, ovoz kechikishi kamroq. |
+| **SIP provayder** | 71 kodli raqam, kiruvchi qo'ng'iroqlar uchun SIP trunk, 2 ta liniya, G.711 kodek. |
+| **Zoiper** | Telefoningizga bepul ilova — raqam olishdan oldin sinash uchun. |
+
+## 1. Serverga o'rnatish
+
+Serverga kiring (`ssh root@SERVER_IP`) va quyidagilarni bajaring.
+
+```bash
+apt update && apt install -y asterisk python3-venv ufw
+asterisk -rx "module show like audiosocket"   # "app_audiosocket.so" va "res_audiosocket.so" ko'rinishi kerak
+```
+
+Loyihani kompyuteringizdan serverga ko'chirish (kompyuteringizda, "Call center" papkasidan):
+
+```bash
+rsync -av --exclude .venv --exclude __pycache__ --exclude data ./ root@SERVER_IP:/opt/sado/
+```
+
+Serverda:
+
+```bash
+useradd --system --home /opt/sado sado
+cd /opt/sado && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+mkdir -p data && chown -R sado:sado /opt/sado
+cp asterisk/sado.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now sado
+```
+
+`.env` fayli ham ko'chiriladi (unda kalitlar bor). Uni boshqa joyga yubormang.
+
+## 2. Asterisk sozlamalari
+
+```bash
+cp /etc/asterisk/pjsip.conf /etc/asterisk/pjsip.conf.asl
+cp /etc/asterisk/extensions.conf /etc/asterisk/extensions.conf.asl
+cp /opt/sado/asterisk/{pjsip,extensions,rtp}.conf /etc/asterisk/
+nano /etc/asterisk/pjsip.conf      # SERVER_IP va SINOV_PAROLI ni almashtiring
+systemctl restart asterisk
+```
+
+Firewall:
+
+```bash
+ufw allow 22/tcp && ufw allow 5060/udp && ufw allow 10000:10200/udp && ufw enable
+```
+
+## 3. Zoiper bilan sinov (raqamsiz)
+
+Zoiper → yangi hisob → **SIP**:
+
+- Foydalanuvchi: `sinov`
+- Parol: `pjsip.conf` dagi SINOV_PAROLI
+- Server (domain): `SERVER_IP`
+- Transport: UDP
+
+Ixtiyoriy raqamni tering (masalan `100`). AI operator salom beradi. Suhbat «Suhbatlar tarixi»da paydo bo'ladi.
+
+## 4. Provayderni ulash
+
+Provayder bergan server, login va parolni `pjsip.conf` dagi «PROVAYDER» bo'limiga yozing va o'sha qatorlardagi `;` ni olib tashlang. Keyin:
+
+```bash
+asterisk -rx "core reload"
+asterisk -rx "pjsip show registrations"   # "Registered" ko'rinishi kerak
+```
+
+71 raqamga qo'ng'iroq qilib tekshiring.
+
+## 5. Mobil raqamdan yo'naltirish
+
+Telefonda tering (`+99871XXXXXXX` o'rniga provayder bergan raqam):
+
+| Qachon | Kod |
+|---|---|
+| 20 s ichida javob bermasam | `**61*+99871XXXXXXX**20#` |
+| Band bo'lsam | `**67*+99871XXXXXXX#` |
+| O'chiq yoki aloqa yo'q | `**62*+99871XXXXXXX#` |
+| Doim | `**21*+99871XXXXXXX#` |
+| Hammasini bekor qilish | `##002#` |
+
+Yo'naltirilgan daqiqalar odatda sizning mobil tarifingizdan yechiladi.
+
+## Veb-panelga kirish
+
+Panel internetga ochilmagan, chunki unda hali login yo'q. Kompyuteringizdan SSH tunnel bilan kiring:
+
+```bash
+ssh -L 8001:localhost:8001 root@SERVER_IP
+```
+
+So'ng brauzerda `http://localhost:8001` ni oching.
+
+## Muammo bo'lsa
+
+| Belgi | Nimani tekshirish |
+|---|---|
+| Zoiper ulanmaydi | Parol, `ufw status`, `asterisk -rx "pjsip show endpoints"` |
+| Ulanadi, lekin ovoz yo'q yoki bir tomonlama | `external_media_address` = server IP, 10000-10200/udp ochiqmi |
+| Qo'ng'iroq darhol uziladi | `journalctl -u sado -n 50` — Sado ishlayaptimi, «Telefon ko'prigi … tinglayapti» bormi |
+| Jonli kuzatish | `asterisk -rvvv` va `journalctl -u sado -f` |
+
+## Xavfsizlik
+
+- Asterisk'da tashqariga qo'ng'iroq qilish yo'li yo'q: parol o'g'irlansa ham, hisobingizdan qo'ng'iroq qilib bo'lmaydi.
+- SIP paroli uzun va tasodifiy bo'lsin: internetdagi botlar 5060 portini doim tekshiradi.
+- Mijozga suhbat yozib olinishini salomlashuvda aytib qo'yish tavsiya etiladi.

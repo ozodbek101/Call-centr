@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice AI call-markaz — test</title>
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --ink:#1d2330; --muted:#6b7280; --accent:#1f6feb; --red:#d63b3b; --line:#e3e6eb; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width: 760px; margin: 24px auto; padding: 0 16px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .holat { color: var(--muted); font-size: 13px; margin-bottom: 16px; }
+  .holat b.ok { color: #1a7f37; } .holat b.yoq { color: var(--red); }
+  #log { background: var(--card); border:1px solid var(--line); border-radius: 10px; padding: 12px; height: 52vh; overflow-y: auto; }
+  .msg { margin: 6px 0; padding: 8px 12px; border-radius: 10px; max-width: 85%; white-space: pre-wrap; }
+  .mijoz { background: #e8f0fe; margin-left: auto; }
+  .operator { background: #f0f1f3; }
+  .xato { background: #fdecec; color: var(--red); font-size: 13px; }
+  .tizim { color: var(--muted); font-size: 12px; text-align: center; max-width: none; }
+  .msg small { display:block; color: var(--muted); font-size: 11px; }
+  form, .boshqaruv { display:flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; align-items: center; }
+  input[type=text] { flex:1; min-width: 200px; padding: 10px 12px; border:1px solid var(--line); border-radius: 8px; font: inherit; }
+  button { padding: 10px 14px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font: inherit; cursor: pointer; }
+  button.ikkilamchi { background: #fff; color: var(--ink); border: 1px solid var(--line); }
+  button:disabled { opacity: .5; cursor: default; }
+  #mic.yozmoqda { background: var(--red); animation: puls 1.2s infinite; }
+  @keyframes puls { 50% { opacity: .7; } }
+  label { font-size: 13px; color: var(--muted); display:flex; gap:4px; align-items:center; }
+</style>
+</head>
+<body>
+<main>
+  <h1>O'zbekcha Voice AI call-markaz — test</h1>
+  <div class="holat">WebSocket: <b id="holat" class="yoq">ulanmagan</b></div>
+
+  <div id="log"></div>
+
+  <form id="matnForma">
+    <input id="matn" type="text" placeholder="Mijoz gapini yozing (masalan: Narxlaringiz qancha?)" autocomplete="off">
+    <button type="submit">Yuborish</button>
+  </form>
+
+  <div class="boshqaruv">
+    <button id="mic" type="button">🎙 Yozishni boshlash</button>
+    <button id="qayta" type="button" class="ikkilamchi" disabled>▶ Javobni qayta eshitish</button>
+    <button id="reset" type="button" class="ikkilamchi">Suhbatni yangilash</button>
+    <label><input id="avto" type="checkbox" checked> Audio javobni avtomatik ijro etish</label>
+    <label><input id="matnTts" type="checkbox"> Matnli javobni ham ovozlashtirish (TTS)</label>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const logEl = $("log");
+let ws, oxirgiAudioUrl = null, kutilayotganAudio = false;
+
+function qosh(sinf, matn, izoh) {
+  const d = document.createElement("div");
+  d.className = "msg " + sinf;
+  d.textContent = matn;
+  if (izoh) { const s = document.createElement("small"); s.textContent = izoh; d.prepend(s); }
+  logEl.appendChild(d);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+function holat(ok, matn) {
+  $("holat").textContent = matn;
+  $("holat").className = ok ? "ok" : "yoq";
+}
+
+function ulan() {
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  ws = new WebSocket(`${proto}://${location.host}/ws/call`);
+  ws.binaryType = "arraybuffer";
+  ws.onopen = () => holat(true, "ulangan");
+  ws.onclose = () => { holat(false, "uzildi — qayta ulanmoqda…"); setTimeout(ulan, 2000); };
+  ws.onmessage = (e) => {
+    if (e.data instanceof ArrayBuffer) return audioOl(e.data);
+    const m = JSON.parse(e.data);
+    if (m.type === "stt") qosh("mijoz", m.text || "(bo'sh)", "🎙 tanilgan nutq");
+    else if (m.type === "javob") qosh("operator", m.text, "Operator (AI)");
+    else if (m.type === "xato") qosh("xato", m.text);
+    else if (m.type === "audio") kutilayotganAudio = true;
+  };
+}
+
+function audioOl(buf) {
+  kutilayotganAudio = false;
+  if (oxirgiAudioUrl) URL.revokeObjectURL(oxirgiAudioUrl);
+  oxirgiAudioUrl = URL.createObjectURL(new Blob([buf]));
+  $("qayta").disabled = false;
+  qosh("tizim", `🔊 audio javob keldi (${(buf.byteLength / 1024).toFixed(1)} KB)`);
+  if ($("avto").checked) ijro();
+}
+
+function ijro() {
+  if (!oxirgiAudioUrl) return;
+  new Audio(oxirgiAudioUrl).play().catch((err) => qosh("xato", "Audio ijro etilmadi: " + err.message));
+}
+
+function yubor(obj) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) { qosh("xato", "WebSocket ulanmagan"); return false; }
+  ws.send(obj);
+  return true;
+}
+
+// --- Matnli rejim (STT/TTS siz tezkor LLM test) ---
+$("matnForma").onsubmit = (e) => {
+  e.preventDefault();
+  const matn = $("matn").value.trim();
+  if (!matn) return;
+  if (yubor(JSON.stringify({ type: "text", text: matn, tts: $("matnTts").checked }))) {
+    qosh("mijoz", matn, "Mijoz (matn)");
+    $("matn").value = "";
+  }
+};
+
+$("reset").onclick = () => { logEl.innerHTML = ""; yubor(JSON.stringify({ type: "reset" })); };
+$("qayta").onclick = ijro;
+
+// --- Ovozli rejim: MediaRecorder -> 16 kHz mono WAV -> server ---
+let recorder = null, bolaklar = [];
+
+$("mic").onclick = async () => {
+  if (recorder && recorder.state === "recording") { recorder.stop(); return; }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  } catch (err) {
+    qosh("xato", "Mikrofonga ruxsat berilmadi: " + err.message);
+    return;
+  }
+  bolaklar = [];
+  recorder = new MediaRecorder(stream);
+  recorder.ondataavailable = (e) => e.data.size && bolaklar.push(e.data);
+  recorder.onstop = async () => {
+    stream.getTracks().forEach((t) => t.stop());
+    $("mic").classList.remove("yozmoqda");
+    $("mic").textContent = "🎙 Yozishni boshlash";
+    try {
+      const wav = await wavgaOgir(new Blob(bolaklar, { type: recorder.mimeType }));
+      if (yubor(wav)) qosh("tizim", `🎙 ovoz yuborildi (${(wav.byteLength / 1024).toFixed(1)} KB), tanilmoqda…`);
+    } catch (err) {
+      qosh("xato", "Audioni tayyorlashda xato: " + err.message);
+    }
+  };
+  recorder.start();
+  $("mic").classList.add("yozmoqda");
+  $("mic").textContent = "⏹ To'xtatish va yuborish";
+};
+
+async function wavgaOgir(blob, sampleRate = 16000) {
+  const ctx = new AudioContext();
+  const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
+  ctx.close();
+  const offline = new OfflineAudioContext(1, Math.ceil(decoded.duration * sampleRate), sampleRate);
+  const src = offline.createBufferSource();
+  src.buffer = decoded;
+  src.connect(offline.destination);
+  src.start();
+  const pcm = (await offline.startRendering()).getChannelData(0);
+
+  const buf = new ArrayBuffer(44 + pcm.length * 2);
+  const v = new DataView(buf);
+  const str = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  str(0, "RIFF"); v.setUint32(4, 36 + pcm.length * 2, true); str(8, "WAVE");
+  str(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, sampleRate, true); v.setUint32(28, sampleRate * 2, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, "data"); v.setUint32(40, pcm.length * 2, true);
+  for (let i = 0; i < pcm.length; i++) {
+    const s = Math.max(-1, Math.min(1, pcm[i]));
+    v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+  }
+  return buf;
+}
+
+ulan();
+</script>
+</body>
+</html>

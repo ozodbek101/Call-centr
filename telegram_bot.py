@@ -1,0 +1,536 @@
+"""Telegram bot: telefonda qabul qilingan buyurtmani mijoz o'zi rasmiylashtiradi va kuzatib boradi.
+
+Oqim:
+  1. /start -> «📱 Raqamni yuborish» tugmasi. Telegram raqamni o'zi tasdiqlaydi: begona raqam qabul qilinmaydi.
+  2. Shu raqam bo'yicha CRM'dagi "yangi" buyurtma topiladi va ko'rsatiladi: ✅ To'g'ri / ✏️ Ismni tuzatish / ❌ Bekor.
+  3. Manzil (matn, joylashuv yoki avvalgi manzil) -> yetkazib berish vaqti -> to'lov usuli.
+  4. Buyurtma "tasdiqlangan" bo'ladi, menejerga (TELEGRAM_CHAT_ID) xabar ketadi.
+  5. Keyin CRM'da buyurtma holati yoki to'lovi o'zgarsa, mijozga xabar yuboriladi. Shu raqamga yangi buyurtma
+     tushsa (mijoz yana qo'ng'iroq qilib buyurtma bersa), bot o'zi tasdiqlashni so'raydi.
+
+Sozlash: ../Proekt/.env (yoki shu papkadagi .env) da TELEGRAM_BOT_TOKEN. TELEGRAM_BOT=0 — botni o'chirish.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import html
+import logging
+import os
+import re
+from datetime import datetime, timedelta
+
+import httpx
+from dotenv import dotenv_values
+
+import db
+import services
+
+log = logging.getLogger("voice-call-center.telegram")
+
+KUZATISH_S = 15  # CRM'dagi o'zgarishlar shuncha soniyada bir tekshiriladi
+
+HOLAT_MATNI = {
+    "yangi": "🆕 qabul qilindi, tasdiqlashingiz kutilmoqda",
+    "tasdiqlangan": "✅ tasdiqlandi, tayyorlanmoqda",
+    "yolda": "🚚 yo'lda, tez orada yetkaziladi",
+    "yetkazildi": "📦 yetkazildi. Xaridingiz uchun rahmat!",
+    "bekor_qilindi": "❌ bekor qilindi",
+}
+TOLOV_MATNI = {"tolanmagan": "to'lanmagan", "tolandi": "to'langan ✅", "bekor_qilindi": "bekor qilingan"}
+
+MENU = {"keyboard": [[{"text": "📦 Buyurtmalarim"}]], "resize_keyboard": True}
+RAQAM_TUGMASI = {
+    "keyboard": [[{"text": "📱 Raqamni yuborish", "request_contact": True}]],
+    "resize_keyboard": True,
+    "one_time_keyboard": True,
+}
+JOY_TUGMASI = {
+    "keyboard": [[{"text": "📍 Joylashuvni yuborish", "request_location": True}], [{"text": "📦 Buyurtmalarim"}]],
+    "resize_keyboard": True,
+}
+
+
+# --- Sozlamalar va saqlash ---------------------------------------------------
+
+
+def _sozlama(nom: str) -> str:
+    qiymat = os.getenv(nom, "").strip()
+    if not qiymat and services.CRM_PAPKA and (services.CRM_PAPKA / ".env").exists():
+        qiymat = (dotenv_values(services.CRM_PAPKA / ".env").get(nom) or "").strip()
+    return qiymat
+
+
+def ogzaki_nom(username: str) -> str:
+    """YordamchiAI11_bot -> "Yordamchi AI 11 bot": AI uni telefonda tushunarli aytsin."""
+    n = username.replace("_", " ")
+    n = re.sub(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Za-z])(?=\d)|(?<=\d)(?=[A-Za-z])", " ", n)
+    return re.sub(r"\s+", " ", n).strip()
+
+
+def jadvallarni_yarat() -> None:
+    with db.ulanish() as c:
+        c.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS telegram_mijozlar (
+                chat_id INTEGER PRIMARY KEY,
+                telefon TEXT NOT NULL,
+                ism TEXT NOT NULL DEFAULT '',
+                qadam TEXT NOT NULL DEFAULT '',
+                sotuv_id INTEGER,
+                yangilangan TEXT
+            );
+            CREATE TABLE IF NOT EXISTS telegram_kuzatuv (
+                sotuv_id INTEGER PRIMARY KEY,
+                chat_id INTEGER NOT NULL,
+                holat TEXT NOT NULL,
+                tolov_holati TEXT NOT NULL
+            );
+            """
+        )
+
+
+def _mijoz(chat_id: int) -> dict | None:
+    with db.ulanish() as c:
+        r = c.execute("SELECT * FROM telegram_mijozlar WHERE chat_id = ?", (chat_id,)).fetchone()
+        return dict(r) if r else None
+
+
+def _mijoz_saqla(chat_id: int, **maydonlar) -> None:
+    with db.ulanish() as c:
+        if not c.execute("SELECT 1 FROM telegram_mijozlar WHERE chat_id = ?", (chat_id,)).fetchone():
+            c.execute("INSERT INTO telegram_mijozlar (chat_id, telefon) VALUES (?, ?)", (chat_id, maydonlar.get("telefon", "")))
+        maydonlar["yangilangan"] = db.hozir()
+        c.execute(
+            f"UPDATE telegram_mijozlar SET {', '.join(f'{k} = ?' for k in maydonlar)} WHERE chat_id = ?",
+            (*maydonlar.values(), chat_id),
+        )
+
+
+def _kuzatuv_saqla(b: dict, chat_id: int) -> None:
+    with db.ulanish() as c:
+        c.execute(
+            "INSERT OR REPLACE INTO telegram_kuzatuv (sotuv_id, chat_id, holat, tolov_holati) VALUES (?, ?, ?, ?)",
+            (b["id"], chat_id, b["holat"], b["tolov_holati"]),
+        )
+
+
+def _kuzatuv(sotuv_id: int) -> dict | None:
+    with db.ulanish() as c:
+        r = c.execute("SELECT * FROM telegram_kuzatuv WHERE sotuv_id = ?", (sotuv_id,)).fetchone()
+        return dict(r) if r else None
+
+
+# --- CRM ---------------------------------------------------------------------
+
+
+def _crm():
+    return services.CRM_MODUL
+
+
+def _raqam(telefon: str) -> str:
+    raqamlar = re.sub(r"\D", "", telefon or "")
+    return raqamlar[-9:]
+
+
+def _buyurtmalar(telefon: str) -> list[dict]:
+    """Shu raqamdagi barcha buyurtmalar, yangisi birinchi."""
+    kerak = _raqam(telefon)
+    if not kerak:
+        return []
+    with _crm().get_conn() as c:
+        rows = c.execute("SELECT * FROM sotuvlar ORDER BY id DESC").fetchall()
+    return [dict(r) for r in rows if _raqam(r["mijoz_telefoni"]) == kerak]
+
+
+def _sotuv(sotuv_id: int) -> dict | None:
+    with _crm().get_conn() as c:
+        r = c.execute("SELECT * FROM sotuvlar WHERE id = ?", (sotuv_id,)).fetchone()
+        return dict(r) if r else None
+
+
+def _sotuv_yangila(sotuv_id: int, **maydonlar) -> None:
+    with _crm().get_conn() as c:
+        c.execute(
+            f"UPDATE sotuvlar SET {', '.join(f'{k} = ?' for k in maydonlar)} WHERE id = ?",
+            (*maydonlar.values(), sotuv_id),
+        )
+
+
+def _summa(x) -> str:
+    return f"{int(float(x)):,}".replace(",", " ")
+
+
+def _e(x) -> str:
+    return html.escape(str(x or ""), quote=False)
+
+
+def _karta(b: dict) -> str:
+    qatorlar = [
+        f"🧾 <b>Buyurtma #{b['id']}</b>",
+        f"📦 {_e(b['mahsulot_nomi'])} — {float(b['miqdor']):g} {_e(b['birlik'])}",
+        f"💰 {_summa(b['jami_summa'])} so'm",
+        f"👤 Ism: {_e(b['mijoz_ismi'])}",
+        f"📞 Telefon: {_e(b['mijoz_telefoni'])}",
+    ]
+    if b.get("manzil"):
+        qatorlar.append(f"📍 Manzil: {_e(b['manzil'])}")
+    if b.get("yetkazib_berish_vaqti"):
+        qatorlar.append(f"🕒 Yetkazib berish: {_e(b['yetkazib_berish_vaqti'])}")
+    return "\n".join(qatorlar)
+
+
+# --- Bot ---------------------------------------------------------------------
+
+
+class Bot:
+    def __init__(self, token: str, admin_chat: str = ""):
+        self.token = token
+        self.admin_chat = admin_chat
+        self.http = httpx.AsyncClient(timeout=httpx.Timeout(40.0, connect=10.0))
+        self.offset = 0
+
+    async def api(self, metod: str, **p):
+        r = await self.http.post(f"https://api.telegram.org/bot{self.token}/{metod}", json=p)
+        d = r.json()
+        if not d.get("ok"):
+            raise RuntimeError(f"Telegram {metod}: {d.get('error_code')} {d.get('description')}")
+        return d.get("result")
+
+    async def yubor(self, chat_id: int, matn: str, **p) -> None:
+        try:
+            await self.api("sendMessage", chat_id=chat_id, text=matn, parse_mode="HTML", **p)
+        except Exception as e:
+            log.warning("Telegram xabar yuborilmadi (%s): %s", chat_id, e)
+
+    # --- ishga tushirish ---
+
+    async def ishla(self) -> None:
+        jadvallarni_yarat()
+        kutish = 5
+        while True:  # internet yoki Telegram vaqtincha ishlamasa, qayta urinamiz
+            try:
+                men = await self.api("getMe")
+                break
+            except RuntimeError as e:  # token noto'g'ri va h.k.: qayta urinishdan foyda yo'q
+                log.warning("Telegram bot ishga tushmadi: %s", e)
+                return
+            except Exception as e:
+                log.warning("Telegram'ga ulanib bo'lmadi (%s), %s s dan keyin qayta urinish", type(e).__name__, kutish)
+                await asyncio.sleep(kutish)
+                kutish = min(kutish * 2, 60)
+        services.TELEGRAM_BOT.update(username=men["username"], ogzaki=ogzaki_nom(men["username"]))
+        log.info("Telegram bot ishlayapti: @%s", men["username"])
+        kuzatuvchi = asyncio.create_task(self.kuzat())
+        try:
+            while True:
+                try:
+                    yangilar = await self.api(
+                        "getUpdates", offset=self.offset, timeout=25, allowed_updates=["message", "callback_query"]
+                    )
+                except (httpx.HTTPError, RuntimeError) as e:
+                    log.warning("Telegram: yangilanishlar olinmadi (%s %s), 5 s dan keyin qayta urinish", type(e).__name__, e)
+                    await asyncio.sleep(5)
+                    continue
+                for u in yangilar or []:
+                    self.offset = u["update_id"] + 1
+                    try:
+                        await self.yangilanish(u)
+                    except Exception:
+                        log.exception("Telegram: xabarni qayta ishlashda xato")
+        finally:
+            kuzatuvchi.cancel()
+            services.TELEGRAM_BOT.clear()
+            await self.http.aclose()
+
+    # --- kiruvchi xabarlar ---
+
+    async def yangilanish(self, u: dict) -> None:
+        if "callback_query" in u:
+            await self.tugma(u["callback_query"])
+            return
+        m = u.get("message")
+        if not m:
+            return
+        if (m.get("text") or "").split("@")[0].strip() == "/id":
+            # TELEGRAM_CHAT_ID ni bilish uchun: shaxsiy chatda yoki guruhda /id yozilsa
+            await self.yubor(m["chat"]["id"], f"Bu chat ID: <code>{m['chat']['id']}</code>")
+            return
+        if m.get("chat", {}).get("type") != "private":
+            return
+        chat = m["chat"]["id"]
+        if "contact" in m:
+            await self.kontakt(chat, m)
+            return
+        mijoz = _mijoz(chat)
+        matn = (m.get("text") or "").strip()
+        if matn.startswith("/start") or not mijoz:
+            await self.salom(chat, m)
+            return
+        if "location" in m and mijoz["qadam"] == "manzil":
+            joy = m["location"]
+            await self.manzil_saqla(chat, mijoz, f"https://maps.google.com/?q={joy['latitude']},{joy['longitude']}")
+            return
+        if matn in ("📦 Buyurtmalarim", "/buyurtmalarim"):
+            await self.buyurtmalarim(chat, mijoz)
+            return
+        qadam = mijoz["qadam"]
+        if qadam == "ism" and matn:
+            if len(matn) < 2 or len(matn) > 60:
+                await self.yubor(chat, "Iltimos, ismingizni to'g'ri yozing.")
+                return
+            _sotuv_yangila(mijoz["sotuv_id"], mijoz_ismi=matn)
+            await self.karta(chat, mijoz["sotuv_id"])
+        elif qadam == "manzil" and matn:
+            if len(matn) < 6:
+                await self.yubor(chat, "Manzilni batafsilroq yozing: tuman, ko'cha, uy raqami.")
+                return
+            await self.manzil_saqla(chat, mijoz, matn)
+        elif qadam == "vaqt" and matn:
+            _sotuv_yangila(mijoz["sotuv_id"], yetkazib_berish_vaqti=matn[:100])
+            await self.tolov_sora(chat, mijoz["sotuv_id"])
+        else:
+            await self.yubor(
+                chat,
+                "Buyurtmalaringizni ko'rish uchun «📦 Buyurtmalarim» tugmasini bosing. "
+                "Yangi buyurtma berish uchun bizga qo'ng'iroq qiling.",
+                reply_markup=MENU,
+            )
+
+    async def salom(self, chat: int, m: dict) -> None:
+        ism = _e(m.get("from", {}).get("first_name"))
+        await self.yubor(
+            chat,
+            f"Assalomu alaykum{', ' + ism if ism else ''}! 👋\n\n"
+            "Bu bot orqali telefonda bergan buyurtmangizni tasdiqlaysiz: manzil, yetkazib berish vaqti va "
+            "to'lov usulini tanlaysiz. Buyurtma holati haqida ham shu yerda xabar olasiz.\n\n"
+            "Boshlash uchun pastdagi tugma orqali telefon raqamingizni yuboring.",
+            reply_markup=RAQAM_TUGMASI,
+        )
+
+    async def kontakt(self, chat: int, m: dict) -> None:
+        k = m["contact"]
+        if k.get("user_id") != m.get("from", {}).get("id"):
+            await self.yubor(chat, "Iltimos, o'zingizning raqamingizni pastdagi tugma orqali yuboring.", reply_markup=RAQAM_TUGMASI)
+            return
+        telefon = k["phone_number"]
+        _mijoz_saqla(chat, telefon=telefon, ism=k.get("first_name", ""), qadam="", sotuv_id=None)
+        buyurtmalar = [b for b in _buyurtmalar(telefon) if b["holat"] != "bekor_qilindi"]
+        for b in buyurtmalar:
+            _kuzatuv_saqla(b, chat)  # bundan keyingi o'zgarishlar haqida xabar beriladi
+        yangilar = [b for b in buyurtmalar if b["holat"] == "yangi"]
+        log.info("Telegram: mijoz ulandi (%s buyurtma, %s tasdiqlanmagan)", len(buyurtmalar), len(yangilar))
+        if yangilar:
+            await self.yubor(chat, "Rahmat, raqamingiz tasdiqlandi ✅", reply_markup=MENU)
+            await self.karta(chat, yangilar[0]["id"])
+        elif buyurtmalar:
+            await self.yubor(chat, "Rahmat, raqamingiz ulandi ✅ Buyurtmalaringiz holati o'zgarsa, shu yerda xabar beramiz.", reply_markup=MENU)
+            await self.buyurtmalarim(chat, _mijoz(chat))
+        else:
+            await self.yubor(
+                chat,
+                "Rahmat, raqamingiz ulandi ✅\n\nBu raqam bo'yicha hozircha buyurtma topilmadi. Buyurtma berish uchun "
+                "bizga qo'ng'iroq qiling: operator buyurtmani qabul qilgach, uni shu yerda tasdiqlaysiz.",
+                reply_markup=MENU,
+            )
+
+    async def karta(self, chat: int, sotuv_id: int, sarlavha: str = "") -> None:
+        b = _sotuv(sotuv_id)
+        if not b:
+            return
+        _mijoz_saqla(chat, qadam="karta", sotuv_id=sotuv_id)
+        await self.yubor(
+            chat,
+            (sarlavha + "\n\n" if sarlavha else "") + _karta(b) + "\n\nMa'lumotlar to'g'rimi?",
+            reply_markup={"inline_keyboard": [
+                [{"text": "✅ Hammasi to'g'ri", "callback_data": f"t:{sotuv_id}"}],
+                [{"text": "✏️ Ismni tuzatish", "callback_data": f"i:{sotuv_id}"},
+                 {"text": "❌ Bekor qilish", "callback_data": f"b:{sotuv_id}"}],
+            ]},
+        )
+
+    async def tugma(self, cq: dict) -> None:
+        chat = cq["message"]["chat"]["id"]
+        try:
+            await self.api("answerCallbackQuery", callback_query_id=cq["id"])  # tugmadagi "soat" belgisi yo'qolsin
+        except Exception:
+            pass
+        qism = (cq.get("data") or "").split(":")
+        mijoz = _mijoz(chat)
+        if len(qism) < 2 or not mijoz or not qism[1].isdigit():
+            return
+        tur, sotuv_id = qism[0], int(qism[1])
+        b = _sotuv(sotuv_id)
+        # Faqat o'z buyurtmasi bilan ishlay oladi
+        if not b or _raqam(b["mijoz_telefoni"]) != _raqam(mijoz["telefon"]):
+            await self.yubor(chat, "Bu buyurtma topilmadi.")
+            return
+        if b["holat"] == "bekor_qilindi" and tur != "k":
+            await self.yubor(chat, f"Buyurtma #{sotuv_id} bekor qilingan.", reply_markup=MENU)
+            return
+
+        if tur == "t":
+            await self.manzil_sora(chat, b)
+        elif tur == "i":
+            _mijoz_saqla(chat, qadam="ism", sotuv_id=sotuv_id)
+            await self.yubor(chat, "Ismingizni yozing:")
+        elif tur == "k":
+            await self.karta(chat, sotuv_id)
+        elif tur == "b":
+            await self.yubor(chat, f"Buyurtma #{sotuv_id} rostdan bekor qilinsinmi?", reply_markup={"inline_keyboard": [[
+                {"text": "Ha, bekor qilinsin", "callback_data": f"bh:{sotuv_id}"},
+                {"text": "Yo'q", "callback_data": f"k:{sotuv_id}"},
+            ]]})
+        elif tur == "bh":
+            try:
+                _crm().buyurtmani_bekor_qilish(sotuv_id=sotuv_id)
+            except ValueError as e:
+                await self.yubor(chat, f"Bekor qilib bo'lmadi: {_e(e)}")
+                return
+            _kuzatuv_saqla(_sotuv(sotuv_id), chat)
+            _mijoz_saqla(chat, qadam="", sotuv_id=None)
+            await self.yubor(chat, f"Buyurtma #{sotuv_id} bekor qilindi.", reply_markup=MENU)
+            await self.admin(f"❌ Mijoz buyurtma #{sotuv_id} ni Telegram botda bekor qildi.\n" + _karta(b))
+        elif tur == "m":
+            eski = self._avvalgi_manzil(b)
+            if eski:
+                await self.manzil_saqla(chat, mijoz | {"sotuv_id": sotuv_id}, eski)
+        elif tur == "v" and len(qism) == 3:
+            kun = {"bugun": 0, "ertaga": 1, "indinga": 2}.get(qism[2])
+            if kun is None:
+                _mijoz_saqla(chat, qadam="vaqt", sotuv_id=sotuv_id)
+                await self.yubor(chat, "Qachon yetkazib beraylik? Kun va vaqtni yozing (masalan: shanba, soat 15:00 dan keyin).")
+                return
+            sana = (datetime.now() + timedelta(days=kun)).strftime("%d.%m")
+            _sotuv_yangila(sotuv_id, yetkazib_berish_vaqti=f"{qism[2].capitalize()} ({sana})")
+            await self.tolov_sora(chat, sotuv_id)
+        elif tur == "p" and len(qism) == 3:
+            usul = {"naqd": "yetkazilganda naqd", "karta": "yetkazilganda karta orqali"}.get(qism[2])
+            if usul:
+                izoh = (b.get("izoh") or "").strip()
+                _sotuv_yangila(sotuv_id, izoh=(izoh + "; " if izoh else "") + f"To'lov: {usul}")
+            await self.yakunla(chat, sotuv_id, usul or "onlayn")
+
+    def _avvalgi_manzil(self, b: dict) -> str:
+        return next((x["manzil"] for x in _buyurtmalar(b["mijoz_telefoni"]) if x["id"] != b["id"] and x.get("manzil")), "")
+
+    async def manzil_sora(self, chat: int, b: dict) -> None:
+        _mijoz_saqla(chat, qadam="manzil", sotuv_id=b["id"])
+        eski = self._avvalgi_manzil(b)
+        await self.yubor(
+            chat,
+            "Yetkazib berish manzilini yozing (tuman, ko'cha, uy) yoki pastdagi tugma orqali joylashuvni yuboring.",
+            reply_markup=JOY_TUGMASI,
+        )
+        if eski:
+            await self.yubor(chat, f"Yoki avvalgi manzilingizni tanlang:\n📍 {_e(eski)}", reply_markup={"inline_keyboard": [[
+                {"text": "📍 Shu manzilga", "callback_data": f"m:{b['id']}"},
+            ]]})
+
+    async def manzil_saqla(self, chat: int, mijoz: dict, manzil: str) -> None:
+        sotuv_id = mijoz["sotuv_id"]
+        _sotuv_yangila(sotuv_id, manzil=manzil[:300])
+        _mijoz_saqla(chat, qadam="vaqt", sotuv_id=sotuv_id)
+        await self.yubor(chat, "Manzil saqlandi ✅", reply_markup=MENU)
+        await self.yubor(chat, "Qachon yetkazib beraylik?", reply_markup={"inline_keyboard": [
+            [{"text": "Bugun", "callback_data": f"v:{sotuv_id}:bugun"},
+             {"text": "Ertaga", "callback_data": f"v:{sotuv_id}:ertaga"},
+             {"text": "Indinga", "callback_data": f"v:{sotuv_id}:indinga"}],
+            [{"text": "🕒 Boshqa vaqt", "callback_data": f"v:{sotuv_id}:boshqa"}],
+        ]})
+
+    async def tolov_sora(self, chat: int, sotuv_id: int) -> None:
+        b = _sotuv(sotuv_id)
+        _mijoz_saqla(chat, qadam="tolov", sotuv_id=sotuv_id)
+        tugmalar = []
+        if b.get("tolov_havolasi"):
+            tugmalar.append([{"text": "💳 Hozir onlayn to'lash (Click / Payme)", "url": b["tolov_havolasi"]}])
+            tugmalar.append([{"text": "Onlayn to'ladim / to'layman", "callback_data": f"p:{sotuv_id}:onlayn"}])
+        tugmalar.append([{"text": "💵 Yetkazilganda naqd", "callback_data": f"p:{sotuv_id}:naqd"}])
+        tugmalar.append([{"text": "💳 Yetkazilganda karta", "callback_data": f"p:{sotuv_id}:karta"}])
+        await self.yubor(
+            chat, f"To'lov usulini tanlang. Jami: <b>{_summa(b['jami_summa'])} so'm</b>",
+            reply_markup={"inline_keyboard": tugmalar},
+        )
+
+    async def yakunla(self, chat: int, sotuv_id: int, usul: str) -> None:
+        if (_sotuv(sotuv_id) or {}).get("holat") == "yangi":
+            try:
+                _crm().buyurtma_holatini_ozgartir(sotuv_id, "tasdiqlangan")
+            except ValueError as e:
+                log.warning("Telegram: buyurtma #%s tasdiqlanmadi: %s", sotuv_id, e)
+        b = _sotuv(sotuv_id)
+        _kuzatuv_saqla(b, chat)  # o'zimiz qilgan o'zgarish haqida qayta xabar bermaymiz
+        _mijoz_saqla(chat, qadam="", sotuv_id=None)
+        await self.yubor(
+            chat,
+            f"✅ <b>Buyurtmangiz tasdiqlandi!</b>\n\n{_karta(b)}\n💳 To'lov: {_e(usul)}\n\n"
+            "Buyurtma holati o'zgarsa, shu yerda xabar beramiz. Rahmat! 😊",
+            reply_markup=MENU,
+        )
+        await self.admin(f"✅ <b>Mijoz buyurtmani Telegram botda tasdiqladi</b>\n\n{_karta(b)}\n💳 To'lov: {_e(usul)}")
+        log.info("Telegram: buyurtma #%s tasdiqlandi (%s)", sotuv_id, usul)
+
+    async def buyurtmalarim(self, chat: int, mijoz: dict) -> None:
+        buyurtmalar = _buyurtmalar(mijoz["telefon"])[:5]
+        if not buyurtmalar:
+            await self.yubor(chat, "Hozircha buyurtmangiz yo'q. Buyurtma berish uchun bizga qo'ng'iroq qiling.", reply_markup=MENU)
+            return
+        qatorlar = ["📦 <b>Buyurtmalaringiz</b>"]
+        for b in buyurtmalar:
+            qatorlar.append(
+                f"\n#{b['id']} {_e(b['mahsulot_nomi'])} — {_summa(b['jami_summa'])} so'm\n"
+                f"   Holati: {HOLAT_MATNI.get(b['holat'], b['holat'])}; to'lov: {TOLOV_MATNI.get(b['tolov_holati'], b['tolov_holati'])}"
+            )
+        await self.yubor(chat, "\n".join(qatorlar), reply_markup=MENU)
+        yangi = next((b for b in buyurtmalar if b["holat"] == "yangi"), None)
+        if yangi:
+            await self.karta(chat, yangi["id"], "Bu buyurtma hali tasdiqlanmagan:")
+
+    async def admin(self, matn: str) -> None:
+        if self.admin_chat:
+            await self.yubor(self.admin_chat, matn)
+
+    # --- CRM'dagi o'zgarishlarni kuzatish ---
+
+    async def kuzat(self) -> None:
+        while True:
+            await asyncio.sleep(KUZATISH_S)
+            try:
+                await self.tekshir()
+            except Exception:
+                log.exception("Telegram: buyurtmalarni kuzatishda xato")
+
+    async def tekshir(self) -> None:
+        with db.ulanish() as c:
+            mijozlar = [dict(r) for r in c.execute("SELECT * FROM telegram_mijozlar WHERE telefon != ''")]
+        for m in mijozlar:
+            for b in _buyurtmalar(m["telefon"]):
+                eski = _kuzatuv(b["id"])
+                if eski and (eski["holat"], eski["tolov_holati"]) == (b["holat"], b["tolov_holati"]):
+                    continue
+                _kuzatuv_saqla(b, m["chat_id"])
+                if not eski:
+                    if b["holat"] == "yangi" and m["qadam"] in ("", "karta"):
+                        # Mijoz yana qo'ng'iroq qilib buyurtma berdi: tasdiqlashni so'raymiz
+                        await self.karta(m["chat_id"], b["id"], "🆕 Yangi buyurtmangiz qabul qilindi!")
+                    continue
+                if eski["holat"] != b["holat"]:
+                    await self.yubor(
+                        m["chat_id"],
+                        f"Buyurtma #{b['id']} ({_e(b['mahsulot_nomi'])}): {HOLAT_MATNI.get(b['holat'], b['holat'])}",
+                    )
+                if eski["tolov_holati"] != b["tolov_holati"] and b["tolov_holati"] == "tolandi":
+                    await self.yubor(m["chat_id"], f"💳 Buyurtma #{b['id']} uchun to'lov qabul qilindi. Rahmat!")
+
+
+def ishga_tushir() -> asyncio.Task | None:
+    """Token bo'lsa, botni fon vazifasi sifatida ishga tushiradi."""
+    if os.getenv("TELEGRAM_BOT", "1").strip() == "0":
+        return None
+    token = _sozlama("TELEGRAM_BOT_TOKEN")
+    if not token or not _crm():
+        if token:
+            log.warning("Telegram bot: CRM bazasi topilmadi, bot ishga tushmadi")
+        return None
+    return asyncio.create_task(Bot(token, _sozlama("TELEGRAM_CHAT_ID")).ishla())
