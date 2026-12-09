@@ -313,7 +313,8 @@ class TelefonQongiroq(Qongiroq):
             return (
                 f"[Mijoz go'shakni ko'tardi. Bu chiquvchi qo'ng'iroq: sen unga qo'ng'iroq qilding. "
                 f"Salom ber{', unga ismi bilan murojaat qil (' + ism + ')' if ism else ''}, o'zingni va «{kompaniya}» ni "
-                f"qisqa tanishtir, keyin qo'ng'iroq maqsadini ayt: {self.chiquvchi.get('korsatma', '')} "
+                f"qisqa tanishtir, sun'iy intellekt yordamchisi ekaningni va suhbat yozib olinishini bitta qisqa gapda ayt, "
+                f"keyin qo'ng'iroq maqsadini ayt: {self.chiquvchi.get('korsatma', '')} "
                 "Bir gapda bitta savol ber. Ishni bitirgach, rahmat aytib xayrlash.]"
             )
         if not ism:
@@ -495,7 +496,7 @@ class TelefonQongiroq(Qongiroq):
         log.info("Telefon #%d: Gemini Live rejimi (%s)", self.id, live.LIVE_MODEL)
 
     async def _live_salomlash(self) -> bool:
-        salom = self.sozlamalar().get("salomlashish") or db.STANDART_SOZLAMALAR["salomlashish"]
+        salom = db.salom_matni(self.sozlamalar())
         try:
             await self.live.ayt(self.salom_korsatmasi(salom))
             return True

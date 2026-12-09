@@ -158,7 +158,7 @@ class Qongiroq:
         # Ulanishlarni oldindan ochamiz: mijozning birinchi gapi tezroq qayta ishlanadi
         fon_vazifa(isitish(s.get("ovoz_id") or None))
         await self.json(type="boshlandi", qongiroq_id=self.id)
-        await self.tayyor_gap(s["salomlashish"] or db.STANDART_SOZLAMALAR["salomlashish"], s, 0)
+        await self.tayyor_gap(db.salom_matni(s), s, 0)
         if self.ovozli and xizmatlar_holati()["tts"]:
             fon_vazifa(self._jimlik_ovozlarini_tayyorla(s))
 
@@ -327,7 +327,7 @@ class WebQongiroq(Qongiroq):
         self.live = suhbat
         log.info("Qo'ng'iroq #%d: Gemini Live rejimi (%s)", self.id, live.LIVE_MODEL)
         await self.json(type="boshlandi", qongiroq_id=self.id, live=True)
-        salom = s.get("salomlashish") or db.STANDART_SOZLAMALAR["salomlashish"]
+        salom = db.salom_matni(s)
         try:
             await suhbat.ayt(f"[Qo'ng'iroq boshlandi. Mijozga aynan shu so'zlar bilan salom ber: «{salom}»]")
         except Exception as e:

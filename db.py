@@ -20,6 +20,8 @@ STANDART_SOZLAMALAR: dict[str, str] = {
     "kompaniya_malumoti": "",
     "qoshimcha_korsatma": "",
     "ovoz_id": "",
+    # Salomdan keyin aytiladi: mijoz AI bilan gaplashayotganini va suhbat yozib olinishini bilishi kerak
+    "ogohlantirish": "Men sun'iy intellekt yordamchisiman, suhbatimiz xizmat sifati uchun yozib olinadi.",
 }
 
 MIJOZ_HOLATLARI = ("lid", "qiziqqan", "mijoz", "rad")
@@ -134,6 +136,24 @@ def sozlamalarni_ol() -> dict[str, str]:
     natija = dict(STANDART_SOZLAMALAR)
     natija.update({q["kalit"]: q["qiymat"] for q in qatorlar})
     return natija
+
+
+def salom_matni(s: dict) -> str:
+    """Salomlashuv + ogohlantirish. Ogohlantirish salomning oxirgi savolidan oldin qo'yiladi:
+    «Assalomu alaykum! ... Men sun'iy intellekt yordamchisiman... Sizga qanday yordam bera olaman?»"""
+    salom = (s.get("salomlashish") or STANDART_SOZLAMALAR["salomlashish"]).strip()
+    ogoh = (s.get("ogohlantirish") or "").strip()
+    if not ogoh:
+        return salom
+    gaplar = re.split(r"(?<=[.!?])\s+", salom)
+    oxirgi = gaplar[-1]
+    if not oxirgi.endswith("?"):
+        return f"{salom} {ogoh}"
+    # "Ismim Madina, sizga qanday yordam bera olaman?" -> "Ismim Madina." + ogohlantirish + "Sizga ...?"
+    if ", " in oxirgi:
+        bosh, savol = oxirgi.rsplit(", ", 1)
+        gaplar[-1:] = [bosh + ".", savol[:1].upper() + savol[1:]]
+    return " ".join(gaplar[:-1] + [ogoh, gaplar[-1]])
 
 
 def sozlamalarni_saqla(yangi: dict[str, str]) -> dict[str, str]:
