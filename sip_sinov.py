@@ -152,8 +152,45 @@ def lokal_ip() -> str:
 
 
 class _Rtp(asyncio.DatagramProtocol):
+    """Telefondan kelgan RTP. Yo'l-yo'lakay tarmoq sifatini o'lchaydi (RFC 3550 jitter, yo'qolgan paketlar):
+    Wi-Fi notekis bo'lsa, telefon ham AI ovozini notekis oladi va ovoz "robotdek" eshitiladi."""
+
     def __init__(self, qongiroq: "SipQongiroq"):
         self.q = qongiroq
+        self.soni = 0
+        self.birinchi_seq: int | None = None
+        self.oxirgi_seq = 0
+        self._oldingi: tuple[float, int] | None = None  # (kelgan vaqt, RTP vaqt belgisi)
+        self.jitter_ms = 0.0
+        self.eng_katta_ms = 0.0
+        self.kechikkan = 0  # 60 ms dan ko'p kechikib kelgan paketlar
+
+    def _olchov(self, data: bytes) -> None:
+        seq, ts = struct.unpack(">HI", data[2:8])
+        now = time.monotonic()
+        self.soni += 1
+        if self.birinchi_seq is None:
+            self.birinchi_seq = self.oxirgi_seq = seq
+        elif ((seq - self.oxirgi_seq) & 0xFFFF) < 0x8000:
+            self.oxirgi_seq = seq
+        if self._oldingi:
+            d = abs((now - self._oldingi[0]) * 1000 - ((ts - self._oldingi[1]) & 0xFFFFFFFF) / 8)
+            if d < 5000:  # vaqt belgisi sakragan (yangi oqim) bo'lsa hisoblamaymiz
+                self.jitter_ms += (d - self.jitter_ms) / 16
+                self.eng_katta_ms = max(self.eng_katta_ms, d)
+                self.kechikkan += d > 60
+        self._oldingi = (now, ts)
+
+    def hisobot(self) -> str:
+        if not self.soni or self.birinchi_seq is None:
+            return "telefondan ovoz kelmadi"
+        kutilgan = ((self.oxirgi_seq - self.birinchi_seq) & 0xFFFF) + 1
+        yoqolgan = max(0, kutilgan - self.soni) * 100 / kutilgan
+        baho = "yaxshi" if self.jitter_ms < 15 and yoqolgan < 1 and self.kechikkan * 100 < self.soni else "YOMON — ovoz buziladi"
+        return (
+            f"tarmoq {baho}: jitter {self.jitter_ms:.0f} ms, eng katta kechikish {self.eng_katta_ms:.0f} ms, "
+            f"kechikkan paketlar {self.kechikkan * 100 / self.soni:.1f}%, yo'qolgan {yoqolgan:.1f}%"
+        )
 
     def datagram_received(self, data: bytes, addr) -> None:
         if len(data) < 12 or data[0] >> 6 != 2:
@@ -164,6 +201,7 @@ class _Rtp(asyncio.DatagramProtocol):
             bosh += 4 + 4 * struct.unpack(">H", data[bosh + 2: bosh + 4])[0]
         if pt != self.q.pt:
             return  # DTMF va boshqalar
+        self._olchov(data)
         self.q.rtp_manzil = addr  # simmetrik RTP: qayerdan kelsa, o'sha yerga yuboramiz
         self.q.kiruvchi.put_nowait(g711_dekod(data[bosh:], pt))
 
@@ -194,6 +232,14 @@ class SipQongiroq(TelefonQongiroq):
     async def tingla(self) -> None:
         while (bolak := await self.kiruvchi.get()) is not None:
             await self.kadr_keldi(bolak)
+
+    async def yurit(self) -> None:
+        try:
+            await super().yurit()
+        finally:
+            rtp = self.rtp_transport.get_protocol() if self.rtp_transport else None
+            if isinstance(rtp, _Rtp):
+                log.info("Telefon #%d: %s", self.id, rtp.hisobot())
 
 
 class SipServer(asyncio.DatagramProtocol):
