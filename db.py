@@ -21,7 +21,7 @@ STANDART_SOZLAMALAR: dict[str, str] = {
     "qoshimcha_korsatma": "",
     "ovoz_id": "",
     # Salomdan keyin aytiladi: mijoz AI bilan gaplashayotganini va suhbat yozib olinishini bilishi kerak
-    "ogohlantirish": "Men sun'iy intellekt yordamchisiman, suhbatimiz xizmat sifati uchun yozib olinadi.",
+    "ogohlantirish": "Men sun'iy intellekt yordamchisiman, suhbat yozib olinadi.",
 }
 
 MIJOZ_HOLATLARI = ("lid", "qiziqqan", "mijoz", "rad")

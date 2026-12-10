@@ -275,11 +275,14 @@ class LiveSuhbat:
 
     async def ayt(self, matn: str) -> None:
         """AI'ga matn yuboradi: mijozning yozma gapi yoki ko'rsatma ("salom ber", "mijoz jim")."""
-        if self.ses and not self.yopildi:
+        if self.ses and not self.yopildi and not self._ulanmoqda:
             self._ayt_vaqti = time.monotonic()
-            await self.ses.send_client_content(
-                turns=types.Content(role="user", parts=[types.Part(text=matn)]), turn_complete=True
-            )
+            try:
+                await self.ses.send_client_content(
+                    turns=types.Content(role="user", parts=[types.Part(text=matn)]), turn_complete=True
+                )
+            except Exception as e:  # aloqa uzilgan (masalan, internet sekin): qayta ulanamiz, qo'ng'iroq uzilmasin
+                await self._uzildi(e)
 
     async def _uzildi(self, e: Exception) -> None:
         if self.yopildi or self._ulanmoqda:

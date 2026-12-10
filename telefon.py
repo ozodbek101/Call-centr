@@ -42,6 +42,10 @@ TUR_TUGADI, TUR_UUID, TUR_AUDIO, TUR_XATO = 0x00, 0x01, 0x10, 0xFF
 HZ = 8000
 KADR_BAYT = 320          # 20 ms * 8000 Hz * 2 bayt
 KADR_S = 0.02
+# Live: AI ovozi internetdan bo'lak-bo'lak, ba'zan notekis keladi. Gap boshida shuncha ovoz yig'ib,
+# keyin eshittiramiz — aks holda bo'laklar orasida so'z uzilib qoladi.
+BUFER_MS = int(os.getenv("TELEFON_BUFER_MS", "240"))
+BUFER_KUT_S = 0.6        # ovoz juda sekin kelsa ham bundan ortiq kutmaymiz
 JIMLIK_S = 10.0          # mijoz shuncha jim qolsa, operator "Meni eshityapsizmi?" deydi
 AKS_KARRA = 0.35         # karnay aks-sadosi operator ovozining ko'pi bilan shuncha qismi deb hisoblanadi
 AKS_KADRLAR = 20         # aks-sado tarmoq orqali kechikib qaytadi: oxirgi 400 ms dagi eng baland kadr olinadi
@@ -250,6 +254,13 @@ class TelefonQongiroq(Qongiroq):
         self.live: live.LiveSuhbat | None = None          # Gemini Live rejimi (None — oddiy STT/LLM/TTS)
         self._live_suhbatlar: list[live.LiveSuhbat] = []  # oxirida yopish uchun
         self._pasaytir = live.Pasaytirgich(live.CHIQISH_HZ // HZ)
+        # Ovoz buferi va uzilishlar hisobi (Live)
+        self._oqimda = False             # AI gapi hozir eshittirilmoqda
+        self._bufer_boshi: float | None = None
+        self._uzilish_boshi: float | None = None
+        self._uzilishlar = 0             # AI gapi o'rtasida ovoz tugab qolgan marta
+        self._uzilish_ms = 0.0
+        self._kechikkan_kadrlar = 0      # ijrochi tsikli 40 ms dan ko'p kechikkan marta
         self._chiqish_rms: collections.deque[float] = collections.deque(maxlen=AKS_KADRLAR)  # yuborilgan ovoz
 
     async def kadr_yubor(self, pcm: bytes) -> None:
@@ -395,7 +406,13 @@ class TelefonQongiroq(Qongiroq):
         jim_kadr = bytes(KADR_BAYT)
         keyingi = time.monotonic()
         while not self.tugadi:
-            if self.ijro:
+            if self.ijro and self._bufer_tayyor():
+                if not self._oqimda:
+                    self._oqimda = True
+                    if self._uzilish_boshi is not None:  # gap o'rtasida ovoz tugab qolgan edi
+                        self._uzilishlar += 1
+                        self._uzilish_ms += (time.monotonic() - self._uzilish_boshi) * 1000
+                        self._uzilish_boshi = None
                 kadr = bytes(self.ijro[:KADR_BAYT])
                 del self.ijro[:KADR_BAYT]
                 s = array.array("h", kadr[: len(kadr) // 2 * 2])
@@ -403,8 +420,14 @@ class TelefonQongiroq(Qongiroq):
                 await self.kadr_yubor(kadr.ljust(KADR_BAYT, b"\0"))
                 if not self.ijro:
                     self.oxirgi_faollik = time.monotonic()
+                    self._oqimda = False
+                    if self.live and self.live.gapiryapti:
+                        self._uzilish_boshi = time.monotonic()
             else:
                 self._chiqish_rms.append(0.0)
+                if not self.ijro and not (self.live and self.live.gapiryapti):
+                    self._uzilish_boshi = None
+                    self._ovoz_hisoboti()
                 if self.DOIMIY_OQIM:
                     await self.kadr_yubor(jim_kadr)
                 if self._yakun_tayyor():
@@ -427,7 +450,33 @@ class TelefonQongiroq(Qongiroq):
             if kutish > 0:
                 await asyncio.sleep(kutish)
             else:
+                if kutish < -0.04:
+                    self._kechikkan_kadrlar += 1
                 keyingi = time.monotonic()  # orqada qolsak, tutib olishga urinmaymiz
+
+    def _bufer_tayyor(self) -> bool:
+        """AI gapi boshida (yoki uzilishdan keyin) BUFER_MS ovoz yig'ilguncha kutamiz."""
+        if self._oqimda or not self.live or not self.live.gapiryapti or len(self.ijro) >= BUFER_MS * HZ * 2 // 1000:
+            self._bufer_boshi = None
+            return True
+        now = time.monotonic()
+        if self._bufer_boshi is None:
+            self._bufer_boshi = now
+        if now - self._bufer_boshi >= BUFER_KUT_S:
+            self._bufer_boshi = None
+            return True
+        return False
+
+    def _ovoz_hisoboti(self) -> None:
+        """AI javobi tugadi: ovozda uzilish bo'lgan bo'lsa, logga yozamiz (sabab: internet yoki kompyuter)."""
+        if self._uzilishlar or self._kechikkan_kadrlar:
+            log.warning(
+                "Telefon #%d: AI ovozida %d ta uzilish (jami %d ms) — Gemini ovozi kechikib keldi; "
+                "ijrochi %d marta kechikdi (kompyuter band)",
+                self.id, self._uzilishlar, self._uzilish_ms, self._kechikkan_kadrlar,
+            )
+        self._uzilishlar = self._kechikkan_kadrlar = 0
+        self._uzilish_ms = 0.0
 
     async def kadr_keldi(self, pcm: bytes) -> None:
         """Mijozdan kelgan 8 kHz PCM bo'lagi: gap boshlanishi va tugashini kuzatadi."""
@@ -510,6 +559,8 @@ class TelefonQongiroq(Qongiroq):
 
     async def live_bolindi(self) -> None:
         self.ijro.clear()
+        self._oqimda = False
+        self._uzilish_boshi = None
 
     async def live_mijoz(self, matn: str) -> None:
         await self.json(type="stt", xabar=self._mijoz_gapi(matn, "ovoz"))
