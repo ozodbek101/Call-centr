@@ -33,6 +33,8 @@ log = logging.getLogger("voice-call-center.telegram")
 KUZATISH_S = 15  # CRM'dagi o'zgarishlar shuncha soniyada bir tekshiriladi
 ESLATMA_DAQIQA = int(os.getenv("ESLATMA_DAQIQA", "60"))         # tasdiqlanmagan buyurtma haqida mijozga eslatma
 MENEJER_SOAT = int(os.getenv("MENEJER_ESLATMA_SOAT", "24"))     # shundan keyin ham tasdiqlanmasa, menejerga xabar
+# Shuncha soat tasdiqlanmagan buyurtma avtomatik bekor qilinadi, mahsulot omborga qaytadi (0 — o'chiq)
+BEKOR_SOAT = int(os.getenv("BEKOR_SOAT", "72"))
 ESLATMA_CHEGARA_SOAT = 72                                       # bundan eski buyurtmalar uchun eslatma yuborilmaydi
 
 HOLAT_MATNI = {
@@ -574,6 +576,12 @@ class Bot:
         havola = self._bot_havolasi()
         for b in yangilar:
             yosh = _yoshi_daqiqa(b)
+            # 0. Juda uzoq tasdiqlanmagan: bekor qilamiz, mahsulot omborda qotib qolmasin
+            # (bir marta: menejer CRM'da qayta tiklasa, yana bekor qilinmaydi)
+            if BEKOR_SOAT and yosh >= BEKOR_SOAT * 60 and not _eslatildi(b["id"], "bekor"):
+                _eslatma_saqla(b["id"], "bekor")
+                await self.avtomatik_bekor(b)
+                continue
             if yosh > ESLATMA_CHEGARA_SOAT * 60:
                 continue
             m = ulangan.get(_raqam(b["mijoz_telefoni"]))
@@ -603,6 +611,20 @@ class Bot:
                 await self.admin(
                     f"⏰ <b>Buyurtma {int(yosh // 60)} soatdan beri tasdiqlanmagan.</b> Mijoz bilan bog'laning:\n\n" + _karta(b)
                 )
+
+    async def avtomatik_bekor(self, b: dict) -> None:
+        try:
+            _crm().buyurtmani_bekor_qilish(sotuv_id=b["id"])
+        except ValueError as e:
+            log.warning("Telegram: buyurtma #%s ni bekor qilib bo'lmadi: %s", b["id"], e)
+            return
+        log.info("Telegram: buyurtma #%s %d soat tasdiqlanmadi — bekor qilindi, mahsulot omborga qaytdi", b["id"], BEKOR_SOAT)
+        # Botdagi mijozga holat o'zgargani haqida tekshir() o'zi xabar beradi
+        if self.admin_chat:
+            await self.admin(
+                f"🗑 <b>Buyurtma {BEKOR_SOAT} soat tasdiqlanmagani uchun bekor qilindi</b>, mahsulot omborga qaytarildi. "
+                "Mijoz hali ham xohlasa, CRM'da buyurtma holatini qaytaring.\n\n" + _karta(b)
+            )
 
     async def tekshir(self) -> None:
         with db.ulanish() as c:

@@ -101,6 +101,7 @@ MAHSULOTLAR:
 
 BUYURTMA:
 - Mijoz sotib olmoqchi bo'lsa: mahsulot va sonini aniqla, keyin ismini, so'ng telefon raqamini so'ra (har birini alohida).
+- Telefon raqami kod bilan 9 ta raqam bo'ladi (90 123 45 67). Kam eshitsang, buyurtma yozishdan oldin qayta so'ra.
 - Telefon raqamini eshitgach, uni qaytarib aytib tasdiqlat ("To'qson bir, bir yuz yigirma uch, qirq besh, oltmish yetti, to'g'rimi?").
   Bot buyurtmani aynan shu raqam bo'yicha topadi, shuning uchun raqam aniq bo'lishi shart.
 - Mijoz raqamni tasdiqlagach, buyurtmani_rasmiylashtirish funksiyasini chaqir. Manzil, vaqt va to'lovni so'rama:
@@ -127,6 +128,21 @@ def _crm_papkani_top() -> Path | None:
         if p and (p / "database.py").exists():
             return p
     return None
+
+
+def telefon_tekshir(telefon: str) -> tuple[str, str]:
+    """O'zbekiston raqami: 9 ta raqam (90 123 45 67) yoki 998 bilan 12 ta.
+    Qaytaradi: ("+998 90 123 45 67", "") yoki ("", AI uchun xato matni)."""
+    r = re.sub(r"\D", "", telefon or "")
+    if len(r) == 12 and r.startswith("998"):
+        r = r[3:]
+    if len(r) == 9:
+        return f"+998 {r[:2]} {r[2:5]} {r[5:7]} {r[7:]}", ""
+    return "", (
+        f"Xatolik: telefon raqami to'liq emas — {len(r)} ta raqam eshitildi ({r or 'hech narsa'}), "
+        "O'zbekiston raqamida kod bilan 9 ta raqam bo'ladi (masalan, 90 123 45 67). Buyurtma YOZILMADI. "
+        "Mijozga raqam to'liq eshitilmaganini ayt va raqamni boshidan, sekin, kodi bilan qayta aytishini so'ra."
+    )
 
 
 def crm_vaqti(qiymat):
@@ -195,12 +211,15 @@ def _crm_funksiyalarini_yukla():
                 yetkazib_berish_vaqti: str = "",
                 izoh: str = "",
             ) -> str:
+                tel, xato = telefon_tekshir(mijoz_telefoni)
+                if xato:
+                    return xato
                 try:
                     natija = mod.mahsulot_sotish(
                         mahsulot_id=int(mahsulot_id),
                         miqdor=float(miqdor),
                         mijoz_ismi=mijoz_ismi,
-                        mijoz_telefoni=mijoz_telefoni,
+                        mijoz_telefoni=tel,
                         manzil=manzil,
                         yetkazib_berish_vaqti=yetkazib_berish_vaqti,
                         izoh=izoh,
