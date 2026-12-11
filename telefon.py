@@ -128,6 +128,7 @@ class NutqAjratgich:
 
     BOSHLASH_MS = 140      # shuncha "ovozli" vaqt to'plansa — nutq boshlandi
     BOLISH_MS = 300        # operator gapirayotganda bo'lish uchun ko'proq (aks-sado bo'lishni boshlab yubormasin)
+    BOLISH_TOZA_MS = 180   # aks-sado yo'qligi o'lchangan bo'lsa: qisqa "Xayr" ham AI'ni bo'la olsin
     JIMLIK_MS = 1000
     OLDIN_MS = 500         # gap boshidan oldingi qism ham yuboriladi (birinchi bo'g'in kesilmasin)
     MIN_NUTQ_MS = 250      # bundan qisqasi (taqillash) yuborilmaydi; "Xayr!" ~0,3 s
@@ -139,12 +140,17 @@ class NutqAjratgich:
     YAQIN_KARRA = 0.2      # mijoz gapidagi eng baland kadrning shuncha qismidan past ovoz — fon
     YAQIN_MAKS = 2500      # chegara bundan oshmaydi (mijoz bir marta baqirgan bo'lsa ham)
     # Zoiper karnay bilan gaplashilsa, operator ovozi mikrofonga qaytadi (aks-sado). Bo'lish chegarasi
-    # biz yuborayotgan ovoz darajasiga qarab ko'tariladi (telefon.AKS_KARRA): aks-sado o'zini
-    # "mijoz gapi" deb operatorni to'xtatib qo'ymasin.
+    # biz yuborayotgan ovoz darajasiga qarab ko'tariladi: aks-sado o'zini "mijoz gapi" deb operatorni
+    # to'xtatib qo'ymasin. Aks-sado qanchaligi har qo'ng'iroqda o'lchanadi (aks_karra): boshida eng
+    # yomon holat (AKS_KARRA) olinadi, AI gapirib mijoz jim turgan kadrlarda haqiqiy darajaga tushadi.
+    # Shunda telefonni qulog'iga tutgan mijozning qisqa gapi ham eshitiladi.
+    AKS_ZAXIRA = 2.0       # o'lchangan aks-sadodan shuncha baravar baland ovoz — mijoz gapi
+    AKS_MIN = 0.03
 
     def __init__(self) -> None:
         self.shovqin = 100.0
         self.ekho = 0.0                # oxirgi kadrdagi aks-sado chegarasi (log uchun)
+        self.aks_karra = AKS_KARRA     # o'lchangan aks-sado: AI ovozining qancha qismi qaytyapti
         self.kalibr_ms = 300
         self.nutq = False
         self.boshida_ijroda = False
@@ -160,8 +166,8 @@ class NutqAjratgich:
         self.yuqori_ms = self.past_ms = self.nutq_ms = 0
         self.oldingi, self.kadrlar = [], []
 
-    def kadr(self, pcm: bytes, ijroda: bool, aks: float = 0.0) -> str | bytes | None:
-        """aks — operator ovozining kutilgan aks-sado darajasi (ijroda bo'lganda)."""
+    def kadr(self, pcm: bytes, ijroda: bool, chiqish: float = 0.0) -> str | bytes | None:
+        """chiqish — oxirgi ~400 ms da telefonga yuborilgan AI ovozining eng baland kadri (RMS)."""
         s = array.array("h", pcm[: len(pcm) // 2 * 2])
         if not s:
             return None
@@ -172,6 +178,7 @@ class NutqAjratgich:
             self.kalibr_ms -= ms
             self.shovqin += (rms - self.shovqin) * 0.2
             return None
+        aks = chiqish * min(AKS_KARRA, self.aks_karra * self.AKS_ZAXIRA)
         self.ekho = aks if ijroda else 0.0
         if ijroda:
             chegara = max(self.shovqin * 3.5, self.IJRO_CHEGARA, aks)
@@ -192,7 +199,11 @@ class NutqAjratgich:
                 self.yuqori_ms = max(0.0, self.yuqori_ms - ms * 0.4)
             if not ijroda:  # pasayishiga tez, ko'tarilishiga sekin moslashadi
                 self.shovqin = max(20.0, self.shovqin + (rms - self.shovqin) * (0.1 if rms < self.shovqin else 0.01))
-            if self.yuqori_ms >= (self.BOLISH_MS if ijroda else self.BOSHLASH_MS):
+            elif chiqish > 800 and rms < chegara * 0.7 and self.yuqori_ms == 0:
+                # AI gapiryapti, mijoz jim: mikrofondagi ovoz — aks-sado (yoki shovqin). Uni o'lchaymiz.
+                self.aks_karra += (max(self.AKS_MIN, rms / chiqish) - self.aks_karra) * 0.03
+            toza = self.aks_karra * self.AKS_ZAXIRA < AKS_KARRA / 2
+            if self.yuqori_ms >= ((self.BOLISH_TOZA_MS if toza else self.BOLISH_MS) if ijroda else self.BOSHLASH_MS):
                 self.nutq = True
                 self.boshida_ijroda = ijroda
                 self.cho_qqi = rms
@@ -543,7 +554,7 @@ class TelefonQongiroq(Qongiroq):
                 self.live.oxirgi_nutq = self.oxirgi_faollik = time.monotonic()
             await self.live.audio(live.yuqorilat(pcm, live.KIRISH_HZ // HZ))
             return
-        hodisa = self.vad.kadr(pcm, self.ijroda(), aks=max(self._chiqish_rms, default=0) * AKS_KARRA)
+        hodisa = self.vad.kadr(pcm, self.ijroda(), chiqish=max(self._chiqish_rms, default=0))
         if hodisa == "boshlandi":
             self.yakun_sababi = None  # xayrlashuvdan keyin ham gapirsa, suhbat davom etadi
             if self.band():  # mijoz operatorni bo'ldi
@@ -557,13 +568,13 @@ class TelefonQongiroq(Qongiroq):
 
     async def _live_kadr(self, pcm: bytes) -> None:
         oldin = self.vad.nutq
-        hodisa = self.vad.kadr(pcm, ijroda=self.band(), aks=max(self._chiqish_rms, default=0) * AKS_KARRA)
+        hodisa = self.vad.kadr(pcm, ijroda=self.band(), chiqish=max(self._chiqish_rms, default=0))
         k = live.KIRISH_HZ // HZ
         if hodisa == "boshlandi":
             v = self.vad
             log.info(
-                "Telefon #%d: mijoz gapira boshladi%s (shovqin %d, aks-sado %d)",
-                self.id, " — AI gapirayotganda" if v.boshida_ijroda else "", v.shovqin, v.ekho,
+                "Telefon #%d: mijoz gapira boshladi%s (shovqin %d, aks-sado %d, o'lchangan %.0f%%)",
+                self.id, " — AI gapirayotganda" if v.boshida_ijroda else "", v.shovqin, v.ekho, v.aks_karra * 100,
             )
             self.yakun_sababi = None  # xayrlashuvdan keyin ham gapirsa, suhbat davom etadi
             self.oxirgi_faollik = time.monotonic()

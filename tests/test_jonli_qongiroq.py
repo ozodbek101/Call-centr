@@ -118,3 +118,19 @@ def test_jonli_operator_soraladi(server):
     with sqlite3.connect(server["baza"]) as c:
         mavzu, holat = c.execute("SELECT mavzu, holat FROM murojaatlar ORDER BY id DESC LIMIT 1").fetchone()
     assert (mavzu, holat) == ("Jonli operator so'radi", "yangi")
+
+
+def test_ai_gapirayotganda_aytilgan_xayr(server):
+    """«Tushunarli, rahmat. (pauza) Xayr.» — "xayr" AI javob bera boshlagan paytga tushadi."""
+    async def suhbat():
+        tel = SinovTelefon(server["sip"])
+        try:
+            t0 = await tel.qongiroq()
+            await tel.ovoz_kut(t0, maks=8)
+            await tel.jimlik_kut()
+            await tel.gapir(wav_oqi(OVOZLAR / "rahmat_pauza_xayr.wav"))
+            await asyncio.wait_for(tel.bye.wait(), 30)
+        finally:
+            tel.yop()
+
+    asyncio.run(suhbat())
