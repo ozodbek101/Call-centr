@@ -39,7 +39,7 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 from fastapi import Body, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -253,6 +253,23 @@ async def api_ovozlar() -> list[dict]:
             "tavsiya": _ovoz_bali(v) >= 2,
         })
     return natija
+
+
+@app.get("/api/live-ovozlar")
+async def api_live_ovozlar() -> dict:
+    return {"standart": live.LIVE_OVOZ, "ovozlar": [{"id": k, "nom": f"{k} ({v})"} for k, v in live.LIVE_OVOZLAR.items()]}
+
+
+@app.get("/api/live-ovozlar/{ovoz}/namuna")
+async def api_live_ovoz_namuna(ovoz: str) -> Response:
+    if ovoz not in live.LIVE_OVOZLAR:
+        raise HTTPException(404, "Bunday ovoz yo'q")
+    try:
+        wav = await live.ovoz_namunasi(ovoz)
+    except Exception as e:
+        log.warning("Ovoz namunasi (%s) yaratilmadi: %s %s", ovoz, type(e).__name__, e)
+        raise HTTPException(503, "Namunani hozir yaratib bo'lmadi, birozdan keyin urinib ko'ring.") from e
+    return Response(wav, media_type="audio/wav", headers={"Cache-Control": "private, max-age=86400"})
 
 
 @app.get("/api/sozlamalar")

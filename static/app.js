@@ -1064,7 +1064,7 @@ async function bilimniYukla() {
   } catch (e) {
     return bildir("Sozlamalarni yuklab bo'lmadi: " + e.message, "xato");
   }
-  await ovozlarniYukla(H.sozlama.ovoz_id);
+  await Promise.all([ovozlarniYukla(H.sozlama.ovoz_id), liveOvozlarniYukla(H.sozlama.live_ovoz)]);
   for (const [k, v] of Object.entries(H.sozlama)) {
     const f = $(`#bilimForma [name="${k}"]`);
     if (f) f.value = v;
@@ -1072,6 +1072,45 @@ async function bilimniYukla() {
   $$("#bilimForma input, #bilimForma textarea, #bilimForma select").forEach((f) => (f.disabled = !adminmi()));
   $("#saqlashHolat").textContent = "";
 }
+
+async function liveOvozlarniYukla(joriy) {
+  const sel = $("#liveOvozTanlash");
+  try {
+    const { standart, ovozlar } = await api("/api/live-ovozlar");
+    sel.replaceChildren(new Option(`Standart (${standart})`, ""), ...ovozlar.map((o) => new Option(o.nom, o.id)));
+    sel.dataset.standart = standart;
+  } catch (e) {
+    sel.replaceChildren(new Option("Ovozlar yuklanmadi", ""));
+  }
+  sel.value = joriy || "";
+}
+
+// Tanlangan ovozni tinglash: server namunani bir marta yaratadi, keyin keshdan beradi
+document.addEventListener("click", async (e) => {
+  if (e.target.id !== "ovozTinglash") return;
+  const sel = $("#liveOvozTanlash");
+  const audio = $("#ovozNamuna");
+  const tugma = e.target;
+  if (!audio.paused) return audio.pause();
+  const ovoz = sel.value || sel.dataset.standart;
+  if (!ovoz) return;
+  tugma.disabled = true;
+  tugma.textContent = "Tayyorlanmoqda…";
+  try {
+    const javob = await fetch(`/api/live-ovozlar/${encodeURIComponent(ovoz)}/namuna`);
+    if (!javob.ok) throw new Error((await javob.json().catch(() => ({}))).detail || "Namuna olinmadi");
+    if (audio.src) URL.revokeObjectURL(audio.src);
+    audio.src = URL.createObjectURL(await javob.blob());
+    await audio.play();
+    tugma.textContent = "■ To'xtatish";
+    audio.onended = audio.onpause = () => (tugma.textContent = "▶ Tinglash");
+  } catch (err) {
+    bildir(err.message, "xato");
+    tugma.textContent = "▶ Tinglash";
+  } finally {
+    tugma.disabled = false;
+  }
+});
 
 async function ovozlarniYukla(joriy) {
   const sel = $("#ovozTanlash");

@@ -705,3 +705,8 @@ body:not([data-rol="menejer"]) .faqat-menejer { display: none !important; }
 .ruscha-salom summary { cursor: pointer; font-weight: 600; font-size: 14px; }
 .ruscha-salom[open] { display: grid; gap: 12px; }
 .ruscha-salom[open] summary { margin-bottom: 2px; }
+
+/* Operator ovozini tanlash va tinglash */
+.ovoz-tanlov { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+.ovoz-tanlov label { flex: 0 1 340px; }
+.ovoz-tanlov + small { margin-top: -6px; }

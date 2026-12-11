@@ -20,6 +20,7 @@ STANDART_SOZLAMALAR: dict[str, str] = {
     "kompaniya_malumoti": "",
     "qoshimcha_korsatma": "",
     "ovoz_id": "",
+    "live_ovoz": "",  # Gemini Live ovozi; bo'sh — LIVE_OVOZ (.env) yoki Kore
     # Salomdan keyin aytiladi: mijoz AI bilan gaplashayotganini va suhbat yozib olinishini bilishi kerak
     "ogohlantirish": "Men sun'iy intellekt yordamchisiman, suhbat yozib olinadi.",
     # Avval ruscha gaplashgan mijozga (bo'sh bo'lsa: kompaniya nomi va operator ismidan tuziladi)

@@ -49,6 +49,30 @@ BUFER_MS = int(os.getenv("TELEFON_BUFER_MS", "240"))
 MAKS_YOZUV_NAMUNA = 8000 * 60 * 15   # 15 daqiqa
 YOZUV_KUN = int(os.getenv("YOZUV_KUN", "90"))  # shundan eski yozuvlar o'chiriladi (0 — o'chirilmaydi)
 BUFER_KUT_S = 0.6        # ovoz juda sekin kelsa ham bundan ortiq kutmaymiz
+# Liniyadagi mutlaq raqamli jimlik "o'lik", robotdek eshitiladi. Tirik qo'ng'iroqdagidek juda past fon
+# (yumshoq, past chastotali shovqin) qo'shiladi. FON_SHOVQIN_DB=0 — o'chiq.
+FON_SHOVQIN_DB = float(os.getenv("FON_SHOVQIN_DB") or -58)
+
+
+def fon_shovqini(db_daraja: float = FON_SHOVQIN_DB, soniya: float = 4.0, urug: int = 7) -> array.array:
+    """Halqa qilib aylantiriladigan fon: oq shovqin past chastota filtridan o'tkazilib, kerakli darajaga keltiriladi."""
+    import random
+    rnd = random.Random(urug)
+    n = int(HZ * soniya)
+    y, filtr = 0.0, []
+    for _ in range(n):
+        y = 0.82 * y + 0.18 * rnd.gauss(0, 1)  # ~250 Hz dan yuqorisi so'nadi: shitirlash emas, "xona" foni
+        filtr.append(y)
+    # halqa choki eshitilmasin: oxiri boshiga sekin o'tadi
+    yarim = HZ // 10
+    for i in range(yarim):
+        k = i / yarim
+        filtr[n - yarim + i] = filtr[n - yarim + i] * (1 - k) + filtr[i] * k
+    rms = math.sqrt(sum(v * v for v in filtr) / n) or 1.0
+    maqsad = 32767 * 10 ** (db_daraja / 20)
+    return array.array("h", (max(-32768, min(32767, int(v / rms * maqsad))) for v in filtr[: n - yarim]))
+
+
 JIMLIK_S = 10.0          # mijoz shuncha jim qolsa, operator "Meni eshityapsizmi?" deydi
 AKS_KARRA = 0.35         # karnay aks-sadosi operator ovozining ko'pi bilan shuncha qismi deb hisoblanadi
 AKS_KADRLAR = 20         # aks-sado tarmoq orqali kechikib qaytadi: oxirgi 400 ms dagi eng baland kadr olinadi
@@ -250,6 +274,21 @@ class TelefonQongiroq(Qongiroq):
     """
 
     DOIMIY_OQIM = False  # True: ovoz bo'lmaganda ham jimlik kadrlari yuboriladi (RTP uchun)
+    _FON: array.array | None = None  # barcha qo'ng'iroqlar uchun bitta fon (bir marta hisoblanadi)
+
+    def _fon_qosh(self, kadr: bytes) -> bytes:
+        """Kadrga past fon qo'shadi (faqat uzluksiz oqimda: aks holda fon gap bilan birga paydo bo'lib-yo'qoladi)."""
+        if not self.DOIMIY_OQIM or FON_SHOVQIN_DB >= 0:
+            return kadr
+        if TelefonQongiroq._FON is None:
+            TelefonQongiroq._FON = fon_shovqini()
+        fon, n = TelefonQongiroq._FON, KADR_BAYT // 2
+        i = getattr(self, "_fon_i", 0)
+        s = array.array("h", kadr)
+        for j in range(n):
+            s[j] = max(-32768, min(32767, s[j] + fon[(i + j) % len(fon)]))
+        self._fon_i = (i + n) % len(fon)
+        return s.tobytes()
 
     def __init__(self, raqam: str):
         super().__init__("telefon", ovozli=True, telefon=raqam)
@@ -489,7 +528,7 @@ class TelefonQongiroq(Qongiroq):
                 self._chiqish_rms.append(math.sqrt(sum(x * x for x in s) / len(s)) if s else 0.0)
                 kadr = kadr.ljust(KADR_BAYT, b"\0")
                 self._iz_qosh("ai", kadr)
-                await self.kadr_yubor(kadr)
+                await self.kadr_yubor(self._fon_qosh(kadr))
                 if not self.ijro:
                     self.oxirgi_faollik = time.monotonic()
                     self._oqimda = False
@@ -502,7 +541,7 @@ class TelefonQongiroq(Qongiroq):
                     self._uzilish_boshi = None
                     self._ovoz_hisoboti()
                 if self.DOIMIY_OQIM:
-                    await self.kadr_yubor(jim_kadr)
+                    await self.kadr_yubor(self._fon_qosh(jim_kadr))
                 if self._yakun_tayyor():
                     await asyncio.sleep(0.4)  # oxirgi so'z kesilib qolmasin
                     log.info("Telefon #%d: qo'ng'iroq yakunlandi (%s)", self.id, self.yakun_sababi)

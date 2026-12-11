@@ -37,6 +37,66 @@ log = logging.getLogger("voice-call-center")
 
 LIVE_MODEL = (os.getenv("LIVE_MODEL") or "gemini-4-live").strip()
 LIVE_OVOZ = (os.getenv("LIVE_OVOZ") or "Kore").strip()
+# Panelda tanlanadigan ovozlar: o'zbekchani aniq talaffuz qilganlari (8 kHz telefon sifatida sinab tanlangan)
+LIVE_OVOZLAR = {
+    "Kore": "ayol, ishonchli va xotirjam",
+    "Despina": "ayol, yumshoq va iliq",
+    "Achernar": "ayol, mayin va sokin",
+    "Zephyr": "ayol, yorqin va quvnoq",
+    "Orus": "erkak, vazmin va ishonchli",
+}
+NAMUNA_GAP = ("Ha, albatta, bunday mahsulotimiz bor! Narxi bir million besh yuz ming so'm, hozir omborda uchtasi qolgan. "
+              "Sizga bittasi yetarlimi yoki ko'proq kerakmi?")
+
+
+def ovoz_nomi(sozlamalar: dict) -> str:
+    v = (sozlamalar.get("live_ovoz") or "").strip()
+    return v if v in LIVE_OVOZLAR else LIVE_OVOZ
+
+
+async def ovoz_namunasi(ovoz: str) -> bytes:
+    """Ovozni tinglab ko'rish uchun: namunaviy gap telefon sifatida (8 kHz WAV). Bir marta yaratilib, keshda qoladi."""
+    import io
+    import wave
+    from db import DB_PATH
+    fayl = DB_PATH.parent / "ovoz-namuna" / f"{ovoz}.wav"
+    if fayl.exists():
+        return fayl.read_bytes()
+    cfg = types.LiveConnectConfig(
+        response_modalities=["AUDIO"],
+        system_instruction=("Sen do'konda ishlaydigan samimiy sotuvchisan, telefonda mijozga javob beryapsan. "
+                            "Foydalanuvchi bergan gapni aynan shu so'zlar bilan, tirik odamdek tabiiy, iliq ohangda ayt."),
+        speech_config=types.SpeechConfig(
+            voice_config=types.VoiceConfig(prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=ovoz))
+        ),
+    )
+    pcm = b""
+
+    async def ol():
+        nonlocal pcm
+        async with _gemini_live().aio.live.connect(model=LIVE_MODEL, config=cfg) as ses:
+            await ses.send_client_content(
+                turns=types.Content(role="user", parts=[types.Part(text=NAMUNA_GAP)]), turn_complete=True
+            )
+            async for m in ses.receive():
+                sc = m.server_content
+                if sc and sc.model_turn:
+                    pcm += b"".join(p.inline_data.data for p in sc.model_turn.parts if p.inline_data)
+                if sc and sc.turn_complete:
+                    break
+
+    await asyncio.wait_for(ol(), 60)
+    if not pcm:
+        raise RuntimeError("Gemini ovoz qaytarmadi")
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(8000)
+        w.writeframes(Pasaytirgich(CHIQISH_HZ // 8000)(pcm))
+    fayl.parent.mkdir(parents=True, exist_ok=True)
+    fayl.write_bytes(buf.getvalue())
+    return buf.getvalue()
 # "qolda" — gap chegarasini o'zimiz aniqlaymiz (tavsiya), "avto" — Gemini o'zi aniqlaydi
 LIVE_VAD = (os.getenv("LIVE_VAD") or "qolda").strip().lower()
 QOLDA = LIVE_VAD != "avto"
@@ -106,7 +166,8 @@ def korsatma(sozlamalar: dict) -> str:
     # Matnli rejimdagi [[TUGADI]] belgisi ovozda aytilib qolmasin: uning o'rniga funksiya
     return re.sub(
         r"^.*\[\[TUGADI\]\].*$",
-        "- Mijoz xayrlashsa yoki boshqa savoli yo'qligini aytsa: qisqa xayrlash va qongiroqni_tugatish funksiyasini chaqir.",
+        "- Mijoz xayrlashsa yoki boshqa savoli yo'qligini aytsa: odamdek qisqa xayrlash va qongiroqni_tugatish funksiyasini "
+        "chaqir. «Qo'ng'iroqni tugataman» dema — shunchaki xayrlash.",
         matn,
         flags=re.M,
     )
@@ -227,7 +288,7 @@ class LiveSuhbat:
             system_instruction=korsatma(self.sozlamalar) + davomi,
             tools=[_vositalar(self.sozlamalar), _TUGATISH],
             speech_config=types.SpeechConfig(
-                voice_config=types.VoiceConfig(prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=LIVE_OVOZ))
+                voice_config=types.VoiceConfig(prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=ovoz_nomi(self.sozlamalar)))
             ),
             input_audio_transcription=types.AudioTranscriptionConfig(),
             output_audio_transcription=types.AudioTranscriptionConfig(),

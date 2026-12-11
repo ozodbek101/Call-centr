@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600&family=Unbounded:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/style.css?v=14">
+<link rel="stylesheet" href="/static/style.css?v=15">
 </head>
 <body>
 
@@ -326,9 +326,18 @@ Manzil: Toshkent, Chilonzor tumani."></textarea>
       <label>Qo'shimcha ko'rsatmalar
         <textarea name="qoshimcha_korsatma" rows="4" placeholder="Masalan: Suhbat oxirida mijozning ismi va telefon raqamini so'ra."></textarea>
       </label>
-      <label class="tor">Operator ovozi
+      <div class="ovoz-tanlov">
+        <label class="tor">Operator ovozi
+          <select name="live_ovoz" id="liveOvozTanlash"></select>
+        </label>
+        <button class="tugma" type="button" id="ovozTinglash">▶ Tinglash</button>
+        <audio id="ovozNamuna" preload="none"></audio>
+      </div>
+      <small class="muted">Telefonda mijoz eshitadigan ovoz. Erkak ovozini tanlasangiz, operator ismini ham erkakcha qiling.
+        Birinchi tinglash 10–20 soniya oladi.</small>
+      <label class="tor">Zaxira ovoz
         <select name="ovoz_id" id="ovozTanlash"><option value="">Avtomatik (birinchi o'zbekcha ovoz)</option></select>
-        <small id="ovozIzoh">VoiceLab'dagi o'zbekcha ovozlar.</small>
+        <small id="ovozIzoh">Gemini Live ishlamay qolsa ishlatiladigan ovoz.</small>
       </label>
       <p class="faqat-menejer muted">Bilim bazasini faqat admin o'zgartiradi.</p>
       <div class="forma-oxiri faqat-admin">
@@ -419,10 +428,10 @@ Manzil: Toshkent, Chilonzor tumani."></textarea>
 
 <div class="bildirishnomalar" id="bildirishnomalar" aria-live="assertive"></div>
 
-<script src="/static/app.js?v=14"></script>
-<script src="/static/crm.js?v=14"></script>
-<script src="/static/mahsulot.js?v=14"></script>
-<script src="/static/hisobot.js?v=14"></script>
-<script src="/static/xodimlar.js?v=14"></script>
+<script src="/static/app.js?v=15"></script>
+<script src="/static/crm.js?v=15"></script>
+<script src="/static/mahsulot.js?v=15"></script>
+<script src="/static/hisobot.js?v=15"></script>
+<script src="/static/xodimlar.js?v=15"></script>
 </body>
 </html>

@@ -98,6 +98,18 @@ Yozuvni panelning «Suhbatlar tarixi» sahifasida tinglaysiz.
 90 kundan eski yozuvlar avtomatik o'chiriladi (`YOZUV_KUN`). Yozuvlarda shaxsiy ma'lumot bor,
 shuning uchun ular git'ga tushmaydi.
 
+## Operator ovozi
+
+- **Ovozni tanlash.** «Bilim bazasi → Operator ovozi» da beshta ovoz bor: Kore, Despina, Achernar, Zephyr (ayol)
+  va Orus (erkak). «▶ Tinglash» tugmasi tanlangan ovozni telefon sifatida eshittiradi. Bu ovozlar o'zbekchani
+  eng aniq talaffuz qilgani uchun tanlangan.
+- **Gapirish uslubi.** AI kundalik so'zlashuv tilida gapiradi va ohangini mijozga moslaydi: shikoyatga hamdardlik
+  bilan, xursand mijozga quvnoq javob beradi. Omborga qarayotganda «Hozir qarab beraman» deydi, mijoz jim kutib
+  qolmaydi.
+- **Liniya foni.** AI jim turganda liniyada mutlaq jimlik o'rniga juda past xona foni (−58 dB) eshitiladi.
+  Odatdagi qo'ng'iroqdagidek bo'ladi. `FON_SHOVQIN_DB=0` o'chiradi, masalan `-52` balandroq qiladi.
+  Hozircha faqat SIP liniyada ishlaydi (Zoiper / sinov SIP server).
+
 ## Rus tili
 
 AI o'zbek va rus tillarida gaplashadi.
