@@ -40,6 +40,10 @@ function bildir(matn, turi = "") {
 
 async function api(yol, opts = {}) {
   const r = await fetch(yol, { headers: { "Content-Type": "application/json" }, ...opts });
+  if (r.status === 401) {  // sessiya tugagan: kirish sahifasiga, keyin shu joyga qaytadi
+    location.href = "/kirish?keyin=" + encodeURIComponent(location.pathname + location.hash);
+    throw new Error("Qaytadan kiring");
+  }
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `Server xatosi: ${r.status}`);
   return r.json();
 }
@@ -179,11 +183,13 @@ function izohniYangila() {
 }
 
 /* ================= Router ================= */
-const SAHIFALAR = ["qongiroq", "mijozlar", "murojaatlar", "tarix", "hisobot", "mahsulotlar", "crm", "bilim"];
+const SAHIFALAR = ["qongiroq", "mijozlar", "murojaatlar", "tarix", "hisobot", "mahsulotlar", "crm", "bilim", "xodimlar"];
+const adminmi = () => H.men?.rol === "admin";
 
 function router() {
   const [nom, idMatn] = (location.hash.replace("#/", "") || "qongiroq").split("/");
-  const sahifa = SAHIFALAR.includes(nom) ? nom : "qongiroq";
+  let sahifa = SAHIFALAR.includes(nom) ? nom : "qongiroq";
+  if (sahifa === "xodimlar" && !adminmi()) sahifa = "qongiroq";
   const id = Number(idMatn) || null;
   SAHIFALAR.forEach((s) => ($("#sahifa-" + s).hidden = s !== sahifa));
   $$(".menyu a").forEach((a) =>
@@ -196,6 +202,7 @@ function router() {
   if (sahifa === "mahsulotlar") mahsulotlarSahifasi();
   if (sahifa === "hisobot") hisobotSahifasi();
   if (sahifa === "crm") crmSahifasi();
+  if (sahifa === "xodimlar") xodimlarSahifasi();
   murojaatHisobiniYangila();
 }
 window.addEventListener("hashchange", router);
@@ -968,7 +975,7 @@ async function tafsilotniOch(id) {
   yukla.type = "button";
   yukla.append(ikonka("down"), el("span", "", "Matnni yuklab olish"));
   yukla.onclick = () => matnniYukla(q);
-  const ochir = el("button", "tugma xavfli");
+  const ochir = el("button", "tugma xavfli faqat-admin");
   ochir.type = "button";
   ochir.append(ikonka("trash"), el("span", "", "O'chirish"));
   ochir.onclick = async () => {
@@ -1054,6 +1061,7 @@ async function bilimniYukla() {
     const f = $(`#bilimForma [name="${k}"]`);
     if (f) f.value = v;
   }
+  $$("#bilimForma input, #bilimForma textarea, #bilimForma select").forEach((f) => (f.disabled = !adminmi()));
   $("#saqlashHolat").textContent = "";
 }
 
@@ -1142,5 +1150,35 @@ document.addEventListener("keyup", (e) => {
   if (H.yozuvchi) yozishniTugat();
 });
 
+/* ================= Kirgan xodim ================= */
+async function menniYukla() {
+  H.men = await api("/api/men");
+  document.body.dataset.rol = H.men.rol;
+  $("#menIsm").textContent = H.men.ism || H.men.login;
+  $("#menRol").textContent = H.men.rol === "admin" ? "Admin" : "Menejer";
+  $("#men").hidden = false;
+}
+$("#chiqishTugma").onclick = async () => {
+  if (H.ws && !confirm("Qo'ng'iroq davom etyapti. Baribir chiqasizmi?")) return;
+  await fetch("/api/chiqish", { method: "POST" }).catch(() => {});
+  location.href = "/kirish";
+};
+$("#parolTugma").onclick = () => {
+  $("#parolForma").reset();
+  $("#parolOyna").showModal();
+};
+$("#parolForma").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const d = Object.fromEntries(new FormData(e.target));
+  if (d.yangi !== d.yangi2) return bildir("Yangi parollar bir xil emas", "xato");
+  try {
+    await api("/api/men/parol", { method: "PUT", body: JSON.stringify({ eski: d.eski, yangi: d.yangi }) });
+    $("#parolOyna").close();
+    bildir("Parol almashtirildi");
+  } catch (err) {
+    bildir(err.message, "xato");
+  }
+});
+
 /* ================= Ishga tushirish ================= */
-xizmatlarniYukla().finally(router);
+menniYukla().then(() => xizmatlarniYukla().finally(router), () => {});

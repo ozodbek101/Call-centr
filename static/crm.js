@@ -107,7 +107,7 @@ async function mijozTafsiloti(id) {
   const tahrir = el("button", "tugma chiziqli", "Tahrirlash");
   tahrir.type = "button";
   tahrir.onclick = () => mijozOynasiniOch(m);
-  const ochir = el("button", "tugma xavfli");
+  const ochir = el("button", "tugma xavfli faqat-admin");
   ochir.type = "button";
   ochir.append(ikonka("trash"), el("span", "", "O'chirish"));
   ochir.onclick = async () => {

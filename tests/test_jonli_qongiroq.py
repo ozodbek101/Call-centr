@@ -55,7 +55,7 @@ def server(crm):
     try:
         for _ in range(100):
             try:
-                if httpx.get(f"http://127.0.0.1:{http}/api/holat", timeout=1).status_code == 200:
+                if httpx.get(f"http://127.0.0.1:{http}/api/kirish/holat", timeout=1).status_code == 200:
                     break
             except httpx.HTTPError:
                 time.sleep(0.2)

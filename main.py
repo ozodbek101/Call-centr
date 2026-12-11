@@ -28,24 +28,25 @@ yana jim qolsa xayrlashib qo'ng'iroqni tugatadi.
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
 import logging
 import logging.handlers
 import os
-import secrets
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, Response
+from urllib.parse import quote, urlsplit
+
+from fastapi import Body, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
+import auth  # noqa: E402
 import db  # noqa: E402
 import services  # noqa: E402
 import live  # noqa: E402
@@ -89,26 +90,34 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="O'zbekcha Voice AI call-markaz", lifespan=lifespan)
 
 
+def _ip(request: Request | WebSocket) -> str:
+    return request.client.host if request.client else ""
+
+
 @app.middleware("http")
-async def basic_auth_middleware(request: Request, call_next):
-    parol = os.getenv("PANEL_PAROL", "").strip()
-    if not parol:
+async def kirish_middleware(request: Request, call_next):
+    """Panelga faqat kirgan xodimlar. Ruxsat rol bo'yicha (auth.FAQAT_ADMIN), o'zgartirishlar jurnalga yoziladi."""
+    yol, usul = request.url.path, request.method
+    if yol in auth.OCHIQ or yol.startswith("/static/"):
         return await call_next(request)
-    login = os.getenv("PANEL_LOGIN", "admin").strip() or "admin"
-    auth = request.headers.get("Authorization", "")
-    if auth.startswith("Basic "):
-        try:
-            decoded = base64.b64decode(auth[6:]).decode("utf-8")
-            u, p_val = decoded.split(":", 1)
-            if secrets.compare_digest(u, login) and secrets.compare_digest(p_val, parol):
-                return await call_next(request)
-        except Exception:
-            pass
-    return Response(
-        status_code=401,
-        headers={"WWW-Authenticate": 'Basic realm="Sado Call Center"'},
-        content="Kirish uchun login va parol talab qilinadi.",
-    )
+    f = auth.sessiya(request.cookies.get(auth.COOKIE))
+    if not f:
+        if yol.startswith("/api/"):
+            return JSONResponse({"detail": "Avval panelga kiring"}, status_code=401)
+        keyin = yol if yol.startswith("/") and not yol.startswith("//") else "/"
+        return RedirectResponse(f"/kirish?keyin={quote(keyin)}", status_code=303)
+    if usul not in ("GET", "HEAD", "OPTIONS"):
+        # Boshqa saytdan yuborilgan so'rov (CSRF) qabul qilinmaydi
+        kelgan = request.headers.get("origin")
+        if kelgan and urlsplit(kelgan).netloc != request.url.netloc:
+            return JSONResponse({"detail": "Boshqa saytdan so'rov"}, status_code=403)
+    if not auth.ruxsatmi(f, usul, yol):
+        return JSONResponse({"detail": "Bu amal faqat admin uchun"}, status_code=403)
+    request.state.foydalanuvchi = f
+    javob = await call_next(request)
+    if usul not in ("GET", "HEAD", "OPTIONS") and javob.status_code < 400:
+        auth.amal_yoz(f["login"], usul, yol, _ip(request))
+    return javob
 
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -120,6 +129,90 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 @app.get("/", include_in_schema=False)
 async def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html", media_type="text/html")
+
+
+@app.get("/kirish", include_in_schema=False)
+async def kirish_sahifasi() -> FileResponse:
+    return FileResponse(STATIC_DIR / "kirish.html", media_type="text/html")
+
+
+@app.get("/api/kirish/holat")
+async def api_kirish_holat(request: Request) -> dict:
+    return {"admin_bor": auth.admin_bormi(), "foydalanuvchi": auth.sessiya(request.cookies.get(auth.COOKIE))}
+
+
+@app.post("/api/kirish")
+async def api_kirish(request: Request, data: dict = Body(...)) -> JSONResponse:
+    try:
+        token, f = auth.kirish(str(data.get("login", "")), str(data.get("parol", "")), _ip(request))
+    except PermissionError as e:
+        log.info("Panelga kirish rad etildi: %s (%s)", str(data.get("login", ""))[:32], _ip(request))
+        return JSONResponse({"detail": str(e)}, status_code=401)
+    log.info("Panelga kirdi: %s (%s)", f["login"], _ip(request))
+    javob = JSONResponse(f)
+    https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+    javob.set_cookie(auth.COOKIE, token, max_age=auth.COOKIE_S, httponly=True, samesite="lax", secure=https)
+    return javob
+
+
+@app.post("/api/chiqish")
+async def api_chiqish(request: Request) -> JSONResponse:
+    auth.chiqish(request.cookies.get(auth.COOKIE))
+    javob = JSONResponse({"ok": True})
+    javob.delete_cookie(auth.COOKIE)
+    return javob
+
+
+@app.get("/api/men")
+async def api_men(request: Request) -> dict:
+    return request.state.foydalanuvchi
+
+
+@app.put("/api/men/parol")
+async def api_men_parol(request: Request, data: dict = Body(...)) -> JSONResponse:
+    f = request.state.foydalanuvchi
+    with db.ulanish() as c:
+        xesh = c.execute("SELECT parol_xesh FROM foydalanuvchilar WHERE id = ?", (f["id"],)).fetchone()[0]
+    if not auth.parol_togrimi(str(data.get("eski", "")), xesh):
+        raise HTTPException(400, "Joriy parol noto'g'ri")
+    try:
+        auth.yangila(f["id"], {"parol": str(data.get("yangi", ""))})
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    # Barcha sessiyalar yopildi: shu qurilmada qaytadan kiritamiz
+    token, _ = auth.kirish(f["login"], str(data["yangi"]), _ip(request))
+    javob = JSONResponse({"ok": True})
+    https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+    javob.set_cookie(auth.COOKIE, token, max_age=auth.COOKIE_S, httponly=True, samesite="lax", secure=https)
+    return javob
+
+
+@app.get("/api/foydalanuvchilar")
+async def api_foydalanuvchilar() -> list[dict]:
+    return auth.royxat()
+
+
+@app.post("/api/foydalanuvchilar")
+async def api_foydalanuvchi_qosh(data: dict = Body(...)) -> dict:
+    try:
+        return auth.yarat(str(data.get("login", "")), str(data.get("parol", "")), str(data.get("rol", "menejer")), str(data.get("ism", "")))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.put("/api/foydalanuvchilar/{fid}")
+async def api_foydalanuvchi_yangila(fid: int, request: Request, data: dict = Body(...)) -> dict:
+    try:
+        return auth.yangila(fid, data, kim=request.state.foydalanuvchi)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/amallar")
+async def api_amallar(limit: int = 100) -> list[dict]:
+    return auth.amallar(min(max(limit, 1), 500))
 
 
 @app.get("/test", include_in_schema=False)
@@ -419,6 +512,10 @@ def _json_xabar(xom: str) -> dict:
 
 @app.websocket("/ws/call")
 async def ws_call(ws: WebSocket) -> None:
+    # HTTP middleware WebSocket'ga ishlamaydi: kirmagan odam AI bilan gaplasha olmasin (Gemini xarajati)
+    if not auth.sessiya(ws.cookies.get(auth.COOKIE)):
+        await ws.close(code=1008)
+        return
     await ws.accept()
     q = WebQongiroq(ws, ovozli=ws.query_params.get("ovoz") == "1")
     log.info("Qo'ng'iroq #%d boshlandi", q.id)

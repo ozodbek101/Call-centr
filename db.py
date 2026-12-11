@@ -80,6 +80,33 @@ CREATE TABLE IF NOT EXISTS mahsulot_tafsilotlari (
 );
 CREATE INDEX IF NOT EXISTS idx_xabarlar_qongiroq ON xabarlar(qongiroq_id);
 CREATE INDEX IF NOT EXISTS idx_murojaatlar_mijoz ON murojaatlar(mijoz_id);
+
+-- Panelga kirish (auth.py)
+CREATE TABLE IF NOT EXISTS foydalanuvchilar (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    login        TEXT NOT NULL UNIQUE,
+    ism          TEXT NOT NULL DEFAULT '',
+    parol_xesh   TEXT NOT NULL,
+    rol          TEXT NOT NULL DEFAULT 'menejer',
+    faol         INTEGER NOT NULL DEFAULT 1,
+    yaratilgan   TEXT NOT NULL,
+    oxirgi_kirish TEXT
+);
+CREATE TABLE IF NOT EXISTS sessiyalar (
+    token_xesh      TEXT PRIMARY KEY,
+    foydalanuvchi_id INTEGER NOT NULL REFERENCES foydalanuvchilar(id) ON DELETE CASCADE,
+    yaratilgan      TEXT NOT NULL,
+    oxirgi          REAL NOT NULL,
+    ip              TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS amallar (
+    id    INTEGER PRIMARY KEY AUTOINCREMENT,
+    vaqt  TEXT NOT NULL,
+    login TEXT NOT NULL,
+    usul  TEXT NOT NULL,
+    yol   TEXT NOT NULL,
+    ip    TEXT NOT NULL DEFAULT ''
+);
 """
 
 # Avvalgi versiyada yaratilgan bazaga yangi ustunlarni qo'shish

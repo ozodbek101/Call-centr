@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kirish — Sado</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='15' fill='%231C2B6E'/><circle cx='16' cy='16' r='6' fill='%2317A2A0'/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600&family=Unbounded:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css?v=13">
+</head>
+<body class="kirish-sahifa">
+<main class="kirish">
+  <div class="kirish-brend">
+    <span class="brend-belgi" aria-hidden="true"></span>
+    <span class="brend-nom">Sado</span>
+  </div>
+
+  <form class="kirish-karta" id="kirishForma" hidden>
+    <h1>Panelga kirish</h1>
+    <label>Login<input name="login" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus></label>
+    <label>Parol<input name="parol" type="password" autocomplete="current-password" required></label>
+    <p class="kirish-xato" id="kirishXato" role="alert" hidden></p>
+    <button class="tugma asosiy" type="submit">Kirish</button>
+    <p class="muted kirish-izoh">Parolni unutgan bo'lsangiz, adminga murojaat qiling.</p>
+  </form>
+
+  <section class="kirish-karta" id="adminYoq" hidden>
+    <h1>Avval admin yarating</h1>
+    <p>Panelda hali hech kim yo'q. Server turgan kompyuterda, loyiha papkasida shu buyruqni ishga tushiring:</p>
+    <pre class="kirish-buyruq"><code>.venv/bin/python auth.py admin <i>login</i></code></pre>
+    <p class="muted">Parol terminalda so'raladi va hech qayerda ochiq ko'rinmaydi. Keyin shu sahifani yangilang.</p>
+    <button class="tugma chiziqli" type="button" onclick="location.reload()">Sahifani yangilash</button>
+  </section>
+</main>
+
+<script>
+"use strict";
+const keyin = (() => {
+  const k = new URLSearchParams(location.search).get("keyin") || "/";
+  return k.startsWith("/") && !k.startsWith("//") && !k.startsWith("/kirish") ? k : "/";
+})();
+
+(async () => {
+  const h = await fetch("/api/kirish/holat").then((r) => r.json()).catch(() => ({ admin_bor: true }));
+  if (h.foydalanuvchi) return location.replace(keyin);
+  document.getElementById(h.admin_bor ? "kirishForma" : "adminYoq").hidden = false;
+  if (h.admin_bor) document.querySelector('[name="login"]').focus();
+})();
+
+document.getElementById("kirishForma").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const tugma = e.target.querySelector("button");
+  const xato = document.getElementById("kirishXato");
+  tugma.disabled = true;
+  xato.hidden = true;
+  try {
+    const r = await fetch("/api/kirish", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(Object.fromEntries(new FormData(e.target))),
+    });
+    if (r.ok) return location.replace(keyin);
+    xato.textContent = (await r.json().catch(() => ({}))).detail || "Kirib bo'lmadi";
+  } catch {
+    xato.textContent = "Server bilan aloqa yo'q";
+  }
+  xato.hidden = false;
+  tugma.disabled = false;
+  const p = e.target.querySelector('[name="parol"]');
+  p.value = "";
+  p.focus();
+});
+</script>
+</body>
+</html>

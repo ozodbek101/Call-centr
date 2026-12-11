@@ -72,3 +72,41 @@ def qoldiq(crm, mahsulot_id: int) -> float:
 def sotuvlar(crm) -> list[dict]:
     with crm.get_conn() as c:
         return [dict(r) for r in c.execute("SELECT * FROM sotuvlar ORDER BY id")]
+
+
+# --- Panelga kirish ---------------------------------------------------------------
+SINOV_PAROL = "sinov-parol-123"
+
+
+@pytest.fixture
+def xodimlar():
+    """Toza foydalanuvchilar jadvali: admin «bosh» va menejer «dilnoza»."""
+    import auth
+
+    with db.ulanish() as c:
+        c.execute("DELETE FROM sessiyalar")
+        c.execute("DELETE FROM foydalanuvchilar")
+        c.execute("DELETE FROM amallar")
+    auth._xatolar.clear()
+    return {"admin": auth.yarat("bosh", SINOV_PAROL, "admin", "Bosh admin"),
+            "menejer": auth.yarat("dilnoza", SINOV_PAROL, "menejer", "Dilnoza")}
+
+
+def kirgan(login: str):
+    from fastapi.testclient import TestClient
+
+    import main
+
+    m = TestClient(main.app)  # lifespan ishga tushmaydi: bot, SIP va fon vazifalari yo'q
+    assert m.post("/api/kirish", json={"login": login, "parol": SINOV_PAROL}).status_code == 200
+    return m
+
+
+@pytest.fixture
+def admin(xodimlar):
+    return kirgan("bosh")
+
+
+@pytest.fixture
+def menejer(xodimlar):
+    return kirgan("dilnoza")

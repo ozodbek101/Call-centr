@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600&family=Unbounded:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/style.css?v=12">
+<link rel="stylesheet" href="/static/style.css?v=13">
 </head>
 <body>
 
@@ -28,7 +28,10 @@
   <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></symbol>
   <symbol id="i-box" viewBox="0 0 24 24"><path d="M3.5 7.5 12 3l8.5 4.5v9L12 21l-8.5-4.5zM3.5 7.5 12 12l8.5-4.5M12 12v9" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/></symbol>
   <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="9" cy="10" r="2" fill="currentColor"/><path d="m4 18 5-5 4 4 3-3 4 4" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/></symbol>
-  <symbol id="i-trash"viewBox="0 0 24 24"><path d="M5 7h14M10 7V4.5h4V7m-7.5 0 1 13h9l1-13" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4" stroke="currentColor" stroke-width="2" fill="none"/><path d="m11 12 9-9m-4 4 3 3m-6 0 2 2" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></symbol>
+  <symbol id="i-out" viewBox="0 0 24 24"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l4-4-4-4m4 4H4" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.4 7.5 9.5 4.3-1.1 7.5-4.9 7.5-9.5V6z" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4.5h4V7m-7.5 0 1 13h9l1-13" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
 </svg>
 
 <div class="ilova">
@@ -46,8 +49,13 @@
       <a href="#/mahsulotlar" data-sahifa="mahsulotlar"><svg><use href="#i-box"/></svg><span class="uzun">Mahsulotlar</span><span class="qisqa">Ombor</span></a>
       <a href="#/crm" data-sahifa="crm"><svg><use href="#i-board"/></svg><span class="uzun">CRM Ombor</span><span class="qisqa">CRM</span></a>
       <a href="#/bilim" data-sahifa="bilim"><svg><use href="#i-book"/></svg><span class="uzun">Bilim bazasi</span><span class="qisqa">Bilim</span></a>
+      <a href="#/xodimlar" data-sahifa="xodimlar" class="faqat-admin"><svg><use href="#i-shield"/></svg><span>Xodimlar</span></a>
     </nav>
-    <p class="yon-izoh">O'zbekcha ovozli AI operator. Test rejimi.</p>
+    <div class="men" id="men" hidden>
+      <div class="men-nom"><b id="menIsm"></b><span id="menRol"></span></div>
+      <button class="men-tugma" type="button" id="parolTugma" title="Parolni almashtirish" aria-label="Parolni almashtirish"><svg><use href="#i-key"/></svg></button>
+      <button class="men-tugma" type="button" id="chiqishTugma" title="Chiqish" aria-label="Paneldan chiqish"><svg><use href="#i-out"/></svg></button>
+    </div>
   </aside>
 
   <!-- ================= QO'NG'IROQ ================= -->
@@ -253,6 +261,31 @@
     <iframe class="crm-freym" id="crmFreym" title="CRM Ombor"></iframe>
   </main>
 
+  <!-- ================= XODIMLAR (faqat admin) ================= -->
+  <main class="sahifa" id="sahifa-xodimlar" hidden>
+    <header class="sarlavha sarlavha-amal">
+      <div>
+        <h1>Xodimlar</h1>
+        <p class="muted">Panelga kim kira olishi. Admin hammasini boshqaradi. Menejer qo'ng'iroqlar, mijozlar va murojaatlar bilan ishlaydi, lekin sozlamalarni o'zgartira olmaydi va hech narsani o'chira olmaydi.</p>
+      </div>
+      <button class="tugma asosiy" type="button" id="xodimQoshTugma"><svg><use href="#i-plus"/></svg><span>Xodim qo'shish</span></button>
+    </header>
+    <div class="jadval-qobiq">
+      <table class="jadval xodim-jadval">
+        <thead><tr><th>Xodim</th><th>Login</th><th>Rol</th><th>Holat</th><th>Oxirgi kirish</th><th></th></tr></thead>
+        <tbody id="xodimlarRoyxat"></tbody>
+      </table>
+    </div>
+    <h2 class="bolim-sarlavha">Amallar jurnali</h2>
+    <p class="muted bolim-izoh">Kim qachon nimani o'zgartirgani: oxirgi 100 ta amal.</p>
+    <div class="jadval-qobiq">
+      <table class="jadval amal-jadval">
+        <thead><tr><th>Vaqt</th><th>Xodim</th><th>Amal</th><th>IP</th></tr></thead>
+        <tbody id="amallarRoyxat"></tbody>
+      </table>
+    </div>
+  </main>
+
   <!-- ================= BILIM BAZASI ================= -->
   <main class="sahifa" id="sahifa-bilim" hidden>
     <header class="sarlavha">
@@ -289,7 +322,8 @@ Manzil: Toshkent, Chilonzor tumani."></textarea>
         <select name="ovoz_id" id="ovozTanlash"><option value="">Avtomatik (birinchi o'zbekcha ovoz)</option></select>
         <small id="ovozIzoh">VoiceLab'dagi o'zbekcha ovozlar.</small>
       </label>
-      <div class="forma-oxiri">
+      <p class="faqat-menejer muted">Bilim bazasini faqat admin o'zgartiradi.</p>
+      <div class="forma-oxiri faqat-admin">
         <button class="tugma asosiy" type="submit">Saqlash</button>
         <span class="muted" id="saqlashHolat"></span>
       </div>
@@ -334,7 +368,7 @@ Manzil: Toshkent, Chilonzor tumani."></textarea>
     <label>Xulosa<textarea name="xulosa" rows="3"></textarea></label>
     <p class="oyna-havola" id="murojaatQongiroq" hidden></p>
     <div class="oyna-tugmalar">
-      <button class="tugma xavfli" type="button" id="murojaatOchir" hidden><svg><use href="#i-trash"/></svg><span>O'chirish</span></button>
+      <button class="tugma xavfli faqat-admin" type="button" id="murojaatOchir" hidden><svg><use href="#i-trash"/></svg><span>O'chirish</span></button>
       <span class="bosh-joy"></span>
       <button class="tugma chiziqli" type="button" data-yop>Bekor qilish</button>
       <button class="tugma asosiy" type="submit">Murojaatni saqlash</button>
@@ -342,11 +376,45 @@ Manzil: Toshkent, Chilonzor tumani."></textarea>
   </form>
 </dialog>
 
+<dialog class="oyna" id="xodimOyna" aria-labelledby="xodimOynaSarlavha">
+  <form method="dialog" id="xodimForma" class="oyna-forma">
+    <h2 id="xodimOynaSarlavha">Yangi xodim</h2>
+    <label>Ism<input name="ism" placeholder="Masalan: Dilnoza Karimova"></label>
+    <label>Login<input name="login" required autocapitalize="none" spellcheck="false" pattern="[a-z0-9._\-]{3,32}" placeholder="masalan: dilnoza">
+      <small class="muted">3–32 belgi: kichik lotin harflari, raqam, nuqta, chiziqcha.</small></label>
+    <label>Rol
+      <select name="rol"><option value="menejer">Menejer</option><option value="admin">Admin</option></select>
+    </label>
+    <label id="xodimFaolQator" hidden><span class="belgilash"><input type="checkbox" name="faol"> Panelga kira oladi</span></label>
+    <label><span id="xodimParolSarlavha">Parol</span><input name="parol" type="password" autocomplete="new-password" minlength="8" placeholder="Kamida 8 belgi">
+      <small class="muted" id="xodimParolIzoh">Parolni xodimga o'zingiz ayting. U keyin o'zi almashtira oladi.</small></label>
+    <div class="oyna-tugmalar">
+      <button class="tugma chiziqli" type="button" data-yop>Bekor qilish</button>
+      <button class="tugma asosiy" type="submit">Saqlash</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="oyna" id="parolOyna" aria-labelledby="parolOynaSarlavha">
+  <form method="dialog" id="parolForma" class="oyna-forma">
+    <h2 id="parolOynaSarlavha">Parolni almashtirish</h2>
+    <label>Joriy parol<input name="eski" type="password" autocomplete="current-password" required></label>
+    <label>Yangi parol<input name="yangi" type="password" autocomplete="new-password" minlength="8" required placeholder="Kamida 8 belgi"></label>
+    <label>Yangi parol (qayta)<input name="yangi2" type="password" autocomplete="new-password" minlength="8" required></label>
+    <p class="muted">Boshqa qurilmalardagi kirishlar yopiladi.</p>
+    <div class="oyna-tugmalar">
+      <button class="tugma chiziqli" type="button" data-yop>Bekor qilish</button>
+      <button class="tugma asosiy" type="submit">Almashtirish</button>
+    </div>
+  </form>
+</dialog>
+
 <div class="bildirishnomalar" id="bildirishnomalar" aria-live="assertive"></div>
 
-<script src="/static/app.js?v=12"></script>
-<script src="/static/crm.js?v=12"></script>
-<script src="/static/mahsulot.js?v=12"></script>
-<script src="/static/hisobot.js?v=12"></script>
+<script src="/static/app.js?v=13"></script>
+<script src="/static/crm.js?v=13"></script>
+<script src="/static/mahsulot.js?v=13"></script>
+<script src="/static/hisobot.js?v=13"></script>
+<script src="/static/xodimlar.js?v=13"></script>
 </body>
 </html>

@@ -37,11 +37,12 @@ function mahsulotKartasi(m) {
       img.alt = m.nomi;
       rasmTugma.appendChild(img);
     } else {
-      rasmTugma.append(ikonka("image"), el("span", "rasm-izoh", "Rasm yuklash"));
+      rasmTugma.append(ikonka("image"), el("span", "rasm-izoh", adminmi() ? "Rasm yuklash" : "Rasm yo'q"));
     }
     ochirTugma.hidden = !bor;
   };
-  rasmTugma.onclick = () => fayl.click();
+  rasmTugma.onclick = () => adminmi() && fayl.click();
+  rasmTugma.disabled = !adminmi() && !m.rasm_bor;
   fayl.onchange = async () => {
     const f = fayl.files[0];
     if (!f) return;
@@ -97,6 +98,7 @@ function mahsulotKartasi(m) {
     }
   };
   tugmalar.append(saqla, ochirTugma);
+  tugmalar.classList.add("faqat-admin");
   forma.append(
     maydon("tavsif", "Tavsif", "Asosiy xususiyatlari: material, hajm, quvvat, model…", true),
     qator,
@@ -116,6 +118,7 @@ function mahsulotKartasi(m) {
   };
 
   rasmniKorsat(m.rasm_bor);
+  if (!adminmi()) forma.querySelectorAll("input, textarea").forEach((k) => (k.readOnly = true));
   karta.append(rasmTugma, fayl, bosh, forma);
   return karta;
 }

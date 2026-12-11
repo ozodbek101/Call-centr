@@ -217,13 +217,43 @@ Yo'naltirilgan daqiqalar odatda sizning mobil tarifingizdan yechiladi.
 
 ## Veb-panelga kirish
 
-Panel internetga ochilmagan, chunki unda hali login yo'q. Kompyuteringizdan SSH tunnel bilan kiring:
+Panelga faqat login va parol bilan kiriladi. Birinchi adminni server turgan kompyuterda, loyiha papkasida
+yarating. Parol terminalda so'raladi va hech qayerda ochiq ko'rinmaydi:
+
+```bash
+.venv/bin/python auth.py admin <login>
+```
+
+Qolgan xodimlarni panelning «Xodimlar» sahifasida admin qo'shadi:
+
+| | Admin | Menejer |
+|---|---|---|
+| Qo'ng'iroqlar, tarix, yozuvlarni tinglash, hisobot | ✓ | ✓ |
+| Mijoz va murojaat qo'shish, tahrirlash | ✓ | ✓ |
+| Chiquvchi qo'ng'iroq rejalashtirish va bekor qilish | ✓ | ✓ |
+| Bilim bazasi va sozlamalar, mahsulot tafsiloti va rasmi | ✓ | — |
+| Biror narsani o'chirish | ✓ | — |
+| Xodimlar va amallar jurnali | ✓ | — |
+
+- Parollar bazada scrypt xeshi ko'rinishida saqlanadi, ochiq holda emas.
+- Kirish 12 soat harakatsiz qolsa tugaydi.
+- 5 marta noto'g'ri parol kiritilsa, 5 daqiqa kutish kerak.
+- Xodim o'chirilsa yoki paroli almashtirilsa, uning ochiq kirishlari darhol yopiladi.
+- Brauzerdagi AI qo'ng'iroq ham faqat kirgan xodimga ishlaydi.
+
+Admin parolini unutsa, terminaldan tiklanadi: `.venv/bin/python auth.py parol <login>`.
+
+Internetga ochganda panelni HTTPS (masalan, Caddy yoki nginx + Let's Encrypt) orqasiga qo'ying:
+parol tarmoqda ochiq ketmasin. Ungacha kompyuteringizdan SSH tunnel bilan kiring:
 
 ```bash
 ssh -L 8001:localhost:8001 root@SERVER_IP
 ```
 
 So'ng brauzerda `http://localhost:8001` ni oching.
+
+«CRM Ombor» sahifasidagi CRM alohida dastur (8002-port). Uning kirishi bu yerdagi login bilan himoyalanmaydi,
+shuning uchun 8002-portni internetga ochmang.
 
 ## Muammo bo'lsa
 
