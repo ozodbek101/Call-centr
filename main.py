@@ -61,8 +61,9 @@ from tahlil import qongiroqni_tahlil_qil  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 # Server logi faylga ham yoziladi (logs/sado.log, 2 MB dan oshsa almashadi): muammolarni keyin ko'rish uchun
-Path("logs").mkdir(exist_ok=True)
-_fayl_log = logging.handlers.RotatingFileHandler("logs/sado.log", maxBytes=2_000_000, backupCount=2, encoding="utf-8")
+_LOG_FAYL = Path(os.getenv("SADO_LOG") or "logs/sado.log")  # testlar o'z logiga yozadi
+_LOG_FAYL.parent.mkdir(parents=True, exist_ok=True)
+_fayl_log = logging.handlers.RotatingFileHandler(_LOG_FAYL, maxBytes=2_000_000, backupCount=2, encoding="utf-8")
 _fayl_log.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
 logging.getLogger("voice-call-center").addHandler(_fayl_log)
 

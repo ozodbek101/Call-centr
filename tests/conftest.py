@@ -23,6 +23,7 @@ if CRM_BOR:
 
 os.environ.update(
     SADO_DB=str(TMP / "callcenter.db"),
+    SADO_LOG=str(TMP / "sado.log"),
     CRM_PROJECT_DIR=str(CRM),
     TELEGRAM_BOT="0",
     TELEGRAM_BOT_TOKEN="",
