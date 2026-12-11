@@ -98,6 +98,23 @@ Yozuvni panelning «Suhbatlar tarixi» sahifasida tinglaysiz.
 90 kundan eski yozuvlar avtomatik o'chiriladi (`YOZUV_KUN`). Yozuvlarda shaxsiy ma'lumot bor,
 shuning uchun ular git'ga tushmaydi.
 
+## Rus tili
+
+AI o'zbek va rus tillarida gaplashadi.
+
+- **Qo'ng'iroq.** Salom o'zbekcha aytiladi. Mijoz ruscha gapirsa, AI ham ruschaga o'tadi va suhbatni, narxlarni hamda
+  buyurtmani ruscha olib boradi.
+- **Til eslab qolinadi.** Har bir suhbatning tili saqlanadi. Ruscha gaplashgan suhbat va mijoz panelda «RU» belgisi bilan
+  ko'rinadi.
+- **Qayta qo'ng'iroq.** Avval ruscha gaplashgan mijoz qayta qo'ng'iroq qilsa, salom ruscha aytiladi. Matnni
+  «Bilim bazasi → Ruscha salomlashuv» bo'limida o'zgartirasiz.
+- **Telegram bot.** Mijoz telefonda ruscha gaplashgan bo'lsa yoki Telegram'i rus tilida bo'lsa, bot ruscha yozadi.
+  Menyudagi «🌐 Русский язык / O'zbek tili» tugmasi bilan mijoz tilni o'zi almashtiradi.
+- **SMS** ham mijoz tilida yuboriladi. SMS provayder (Eskiz, Playmobile) matnlarni oldindan tasdiqlaydi.
+  Ruscha shablonni ham ularga yuboring: «… ваш заказ #… принят. Чтобы указать адрес и оплату: …».
+- **Zaxira (oddiy) rejim:** ruscha nutq kirillda tanib olinadi, ruscha javob rus ovozida o'qiladi
+  (Svetlana, operator ovozi erkak bo'lsa Dmitry).
+
 ## Jonli operator
 
 Mijoz «odam bilan gaplashmoqchiman» desa, suhbat yozib olinishiga rozi bo'lmasa yoki AI bir savolga

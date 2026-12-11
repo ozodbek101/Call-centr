@@ -23,7 +23,7 @@ from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 
-from normalizer import tts_uchun_tozala
+from normalizer import rus_tts_tozala, tts_uchun_tozala
 
 log = logging.getLogger("voice-call-center")
 
@@ -71,9 +71,11 @@ QANDAY GAPIRISH:
 - Mijozning gapini qaytarib aytib o'tirma, darhol mazmunga o't.
 - Ismini bilsang, ba'zan ismi bilan murojaat qil (har gapda emas).
 - Narxlarni og'zaki ayt: "ikki million sakkiz yuz ming so'm". Ro'yxat, belgi, emoji, qavs ishlatma.
-- Mijoz qaysi tilda gapirsa, o'sha tilda javob ber: o'zbekcha (lotin yozuvida) yoki ruscha.
-  Suhbat o'zbekcha boshlanadi. Mijoz ruschaga o'tsa, sen ham ruschaga o't; tilni o'zing almashtirma.
-  Funksiya natijalari o'zbekcha keladi: ularni mijozning tiliga o'girib ayt.
+- Mijoz qaysi tilda gapirsa, o'sha tilda javob ber: o'zbekcha (lotin yozuvida) yoki ruscha (kirillda).
+  Suhbat salomlashuv tilida boshlanadi. Mijoz boshqa tilga o'tsa, sen ham o't; tilni o'zing almashtirma.
+  Funksiya natijalari o'zbekcha keladi: ularni mijozning tiliga o'girib ayt. Ruscha gapirganda mahsulot nomini
+  ham ruscha ayt (Ofis stoli — офисный стол), narxni ruscha so'z bilan ("полтора миллиона сумов").
+  Telefon raqamini ruscha takrorlashda ham har bir guruhni son bilan ayt ("девяносто, сто двадцать три, сорок пять, шестьдесят семь").
 - Boshqa tilda gapirsa, muloyimlik bilan o'zbek yoki rus tilida gaplashishni taklif qil.
 - Hech qachon funksiya nomi yoki kod aytma.
 - Mijoz "robotmisiz?", "odammisiz?" desa, rostini ayt: sun'iy intellekt yordamchisisan. Odamman deb aldama.
@@ -103,6 +105,8 @@ MAHSULOTLAR:
 
 BUYURTMA VA QO'SHIMCHA SOTUV:
 - Mijoz sotib olmoqchi bo'lsa: mahsulot va sonini aniqla, keyin ismini, so'ng telefon raqamini so'ra (har birini alohida).
+  Telefon raqami ma'lum bo'lsa (qo'ng'iroq qilgan raqam), raqamni SO'RAMA: uni bir marta aytib tasdiqlat («Buyurtmani shu
+  raqamga yozaymi: ...?»). Mijoz boshqa raqam aytsa, o'sha raqamni ol.
 - Mijoz asosiy mahsulot buyurtma qilganda, «Ombordagi mahsulotlar» ro'yxatidan unga mos keladigan va omborda bor qo'shimcha mahsulotni (masalan, Ofis stoli olsa — Ortopedik kreslo) bitta qisqa, samimiy gap bilan taklif qil. Mijoz rad etsa, qayta tiqishtirma.
 - Telefon raqami kod bilan 9 ta raqam bo'ladi (90 123 45 67). Mijoz raqamni bo'lib aytsa ("90, 123, 45, 67"), barchasini bitta formatga (+998 90 123 45 67) yig'; kam eshitsang, buyurtma yozishdan oldin qayta so'ra.
 - Telefon raqamini eshitgach, uni aniq takrorlab tasdiqlat ("To'qson, bir yuz yigirma uch, qirq besh, oltmish yetti, to'g'rimi?").
@@ -561,8 +565,9 @@ def _stt_matnini_ol(data: object) -> str | None:
 
 
 _STT_KORSATMA = (
-    "Bu call-markaz (mebel savdosi) mijozi bilan o'zbekcha telefon suhbati audiosi. "
-    "Audiodagi o'zbekcha nutqni so'zma-so'z FAQAT o'zbek LOTIN yozuvida (kirill harflarisiz) matnga aylantir. "
+    "Bu call-markaz (mebel savdosi) mijozi bilan telefon suhbati audiosi. Mijoz o'zbekcha yoki ruscha gapiradi. "
+    "Nutqni so'zma-so'z matnga aylantir: o'zbekcha gap bo'lsa — FAQAT o'zbek LOTIN yozuvida (kirill harflarisiz), "
+    "ruscha gap bo'lsa — rus kirill yozuvida (tarjima qilma). "
     "Agar audioda faqat shovqin, nafas, chertish yoki sukunat bo'lsa va aniq so'z eshitilmasa, "
     "hech narsa o'ylab topma — mutlaqo bo'sh qator qaytar. Faqat aniq eshitilgan gapni yoz, izoh qo'shma."
 )
@@ -954,7 +959,32 @@ def _keshga_yoz(fayl: Path, audio: bytes) -> None:
         pass
 
 
+RU_OVOZ_AYOL = os.getenv("EDGE_VOICE_RU") or "ru-RU-SvetlanaNeural"
+RU_OVOZ_ERKAK = "ru-RU-DmitryNeural"
+
+
+def _ruschami(matn: str) -> bool:
+    harflar = [c for c in matn if c.isalpha()]
+    return len(harflar) >= 3 and sum("\u0400" <= c <= "\u04ff" for c in harflar) / len(harflar) > 0.5
+
+
 async def tts_uzbek(matn: str, ovoz_id: str | None = None) -> bytes:
+    """Matnni ovozga. Ruscha matn (AI ruscha javob berganda) rus ovozida o'qiladi."""
+    if _ruschami(matn):
+        toza = rus_tts_tozala(matn)[:TTS_MAKS_BELGI]
+        if not toza:
+            return b""
+        tanlangan = (ovoz_id or UZ_VOICE_ID or EDGE_VOICE or "").lower()
+        ovoz = RU_OVOZ_ERKAK if "sardor" in tanlangan else RU_OVOZ_AYOL  # o'zbekcha ovoz jinsiga mos
+        kesh = _kesh_fayli(ovoz, toza) if len(toza) <= TTS_KESH_MAKS_BELGI else None
+        if kesh and kesh.exists():
+            kesh.touch()
+            return kesh.read_bytes()
+        audio = await _tts_edge(toza, ovoz)  # VoiceLab faqat o'zbekcha: ruschani doim Edge o'qiydi
+        if kesh and audio:
+            _keshga_yoz(kesh, audio)
+        return audio
+
     toza = tts_uchun_tozala(matn)[:TTS_MAKS_BELGI]
     if not toza:
         return b""
@@ -987,8 +1017,19 @@ async def _tts_edge(toza: str, ovoz: str) -> bytes:
     wav_path = Path("/tmp") / f"edge_tts_{tmp_id}.wav"
 
     try:
-        communicate = edge_tts.Communicate(toza, voice=ovoz, rate=rate)
-        await asyncio.wait_for(communicate.save(str(mp3_path)), timeout=15.0)
+        for urinish in range(3):  # Edge xizmati ba'zan ovoz yubormay uziladi (1006): qisqa kutib qayta so'raymiz
+            try:
+                communicate = edge_tts.Communicate(toza, voice=ovoz, rate=rate)
+                await asyncio.wait_for(communicate.save(str(mp3_path)), timeout=15.0)
+                break
+            except Exception as e:
+                if "ConnectionClosed" not in type(e).__name__ and "NoAudio" not in type(e).__name__:
+                    raise
+                xato = e
+            log.info("Edge-TTS: ovoz kelmadi (%s), qayta urinish %d", type(xato).__name__, urinish + 1)
+            await asyncio.sleep(0.3 * (urinish + 1))
+        else:
+            raise xato
         if Path("/usr/bin/afconvert").exists():
             cmd = ["/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", str(mp3_path), str(wav_path)]
         elif ffmpeg := shutil.which("ffmpeg"):

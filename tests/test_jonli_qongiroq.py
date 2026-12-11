@@ -4,6 +4,7 @@ Internet va Gemini kaliti kerak, har ishga tushishda bir necha sent turadi, shun
 odatda o'tkazib yuboriladi. Ishga tushirish:  SADO_JONLI=1 .venv/bin/python -m pytest -m jonli
 """
 import asyncio
+import re
 import os
 import socket
 import sqlite3
@@ -134,3 +135,51 @@ def test_ai_gapirayotganda_aytilgan_xayr(server):
             tel.yop()
 
     asyncio.run(suhbat())
+
+
+def _kirill(matn: str) -> float:
+    harflar = [c for c in matn if c.isalpha()]
+    return sum("а" <= c.lower() <= "я" or c in "ёЁ" for c in harflar) / max(1, len(harflar))
+
+
+def test_ruscha_suhbat(server):
+    """Mijoz ruscha gapiradi: AI ruscha javob beradi va ruscha xayrlashib, go'shakni qo'yadi."""
+    async def suhbat():
+        tel = SinovTelefon(server["sip"])
+        try:
+            t0 = await tel.qongiroq()
+            await tel.ovoz_kut(t0, maks=8)
+            await tel.jimlik_kut()
+            tugadi = await tel.gapir(wav_oqi(OVOZLAR / "savol_ru.wav"))
+            assert await tel.ovoz_kut(tugadi, maks=10) is not None, "AI javob bermadi"
+            await tel.jimlik_kut(davom=2.0)
+            await tel.gapir(wav_oqi(OVOZLAR / "xayr_ru.wav"))
+            await asyncio.wait_for(tel.bye.wait(), 30)
+        finally:
+            tel.yop()
+
+    asyncio.run(suhbat())
+    time.sleep(1)
+    with sqlite3.connect(server["baza"]) as c:
+        qid = c.execute("SELECT max(id) FROM qongiroqlar").fetchone()[0]
+        xabarlar = c.execute("SELECT rol, matn FROM xabarlar WHERE qongiroq_id = ? ORDER BY id", (qid,)).fetchall()
+    javoblar = [m for r, m in xabarlar if r == "operator"][1:]  # salomdan keyingilari
+    assert javoblar, xabarlar
+    assert all(_kirill(m) > 0.6 for m in javoblar), javoblar
+    # Shu raqamdan qayta qo'ng'iroq: AI endi ruscha salom beradi
+    async def qayta():
+        tel = SinovTelefon(server["sip"])
+        try:
+            t0 = await tel.qongiroq()
+            await tel.ovoz_kut(t0, maks=8)
+            await tel.jimlik_kut()
+        finally:
+            tel.yop()
+
+    asyncio.run(qayta())
+    time.sleep(1)
+    with sqlite3.connect(server["baza"]) as c:
+        assert c.execute("SELECT til FROM qongiroqlar WHERE id = ?", (qid,)).fetchone()[0] == "ru"
+    log = server["log"].read_text()
+    salomlar = re.findall(r"Telefon #\d+ operator: (.+)", log)
+    assert _kirill(salomlar[-1]) > 0.6, salomlar[-1]

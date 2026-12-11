@@ -22,7 +22,11 @@ STANDART_SOZLAMALAR: dict[str, str] = {
     "ovoz_id": "",
     # Salomdan keyin aytiladi: mijoz AI bilan gaplashayotganini va suhbat yozib olinishini bilishi kerak
     "ogohlantirish": "Men sun'iy intellekt yordamchisiman, suhbat yozib olinadi.",
+    # Avval ruscha gaplashgan mijozga (bo'sh bo'lsa: kompaniya nomi va operator ismidan tuziladi)
+    "salomlashish_ru": "",
+    "ogohlantirish_ru": "Разговор записывается.",
 }
+TILLAR = ("uz", "ru")
 
 MIJOZ_HOLATLARI = ("lid", "qiziqqan", "mijoz", "rad")
 MUROJAAT_HOLATLARI = ("yangi", "jarayonda", "hal_qilindi")
@@ -117,6 +121,10 @@ _MIGRATSIYALAR = {
         "telefon": "TEXT NOT NULL DEFAULT ''",  # telefon qo'ng'irog'ida qo'ng'iroq qilgan raqam
         "yakun": "TEXT NOT NULL DEFAULT ''",     # xayrlashuv | jimlik | mijoz_qoydi
         "yonalish": "TEXT NOT NULL DEFAULT 'kiruvchi'",  # kiruvchi | chiquvchi
+        "til": "TEXT NOT NULL DEFAULT ''",       # uz | ru: mijoz qaysi tilda gapirdi
+    },
+    "mijozlar": {
+        "til": "TEXT NOT NULL DEFAULT ''",       # oxirgi suhbat tili: salom, Telegram bot va SMS shu tilda
     },
 }
 
@@ -152,6 +160,16 @@ def tayyorla() -> None:
             "INSERT OR IGNORE INTO sozlamalar (kalit, qiymat) VALUES (?, ?)",
             STANDART_SOZLAMALAR.items(),
         )
+        # Til ustuni qo'shilishidan oldingi suhbatlar: mijoz gaplaridan tilni bir marta aniqlaymiz
+        if not c.execute("SELECT 1 FROM sozlamalar WHERE kalit = '_til_toldirildi'").fetchone():
+            for q in c.execute("SELECT id, mijoz_id FROM qongiroqlar WHERE til = '' AND tugagan IS NOT NULL").fetchall():
+                matn = " ".join(r[0] for r in c.execute(
+                    "SELECT matn FROM xabarlar WHERE qongiroq_id = ? AND rol = 'mijoz'", (q["id"],)))
+                if til := matn_tili(matn):
+                    c.execute("UPDATE qongiroqlar SET til = ? WHERE id = ?", (til, q["id"]))
+                    if q["mijoz_id"]:
+                        c.execute("UPDATE mijozlar SET til = ? WHERE id = ?", (til, q["mijoz_id"]))
+            c.execute("INSERT INTO sozlamalar (kalit, qiymat) VALUES ('_til_toldirildi', '1')")
 
 
 # --- Sozlamalar -------------------------------------------------------------
@@ -161,15 +179,50 @@ def sozlamalarni_ol() -> dict[str, str]:
     with ulanish() as c:
         qatorlar = c.execute("SELECT kalit, qiymat FROM sozlamalar").fetchall()
     natija = dict(STANDART_SOZLAMALAR)
-    natija.update({q["kalit"]: q["qiymat"] for q in qatorlar})
+    natija.update({q["kalit"]: q["qiymat"] for q in qatorlar if not q["kalit"].startswith("_")})  # "_..." — ichki belgilar
     return natija
 
 
-def salom_matni(s: dict) -> str:
+_KIRILL = str.maketrans({
+    "a": "а", "b": "б", "d": "д", "e": "е", "f": "ф", "g": "г", "h": "х", "i": "и", "j": "ж", "k": "к",
+    "l": "л", "m": "м", "n": "н", "o": "о", "p": "п", "q": "к", "r": "р", "s": "с", "t": "т", "u": "у",
+    "v": "в", "x": "х", "y": "й", "z": "з",
+})
+
+
+def kirillga(ism: str) -> str:
+    """Ismni rus ovozi to'g'ri o'qishi uchun kirillga: Madina -> Мадина, Shahnoza -> Шахноза."""
+    t = ism.lower()
+    for lat, kir in (("sh", "ш"), ("ch", "ч"), ("o'", "у"), ("g'", "г"), ("yo", "ё"), ("yu", "ю"), ("ya", "я"), ("ye", "е")):
+        t = t.replace(lat, kir)
+    t = t.translate(_KIRILL).replace("'", "")
+    return t[:1].upper() + t[1:]
+
+
+def matn_tili(matn: str) -> str:
+    """Mijoz gapidan til: kirill harflari ko'p bo'lsa "ru", lotin bo'lsa "uz", harf bo'lmasa ""."""
+    harflar = [c for c in matn or "" if c.isalpha()]
+    if len(harflar) < 3:
+        return ""
+    kirill = sum("\u0400" <= c <= "\u04ff" for c in harflar)
+    return "ru" if kirill / len(harflar) > 0.5 else "uz"
+
+
+def salom_matni(s: dict, til: str = "uz") -> str:
     """Salomlashuv + ogohlantirish. Ogohlantirish salomning oxirgi savolidan oldin qo'yiladi:
-    «Assalomu alaykum! ... Men sun'iy intellekt yordamchisiman... Sizga qanday yordam bera olaman?»"""
-    salom = (s.get("salomlashish") or STANDART_SOZLAMALAR["salomlashish"]).strip()
-    ogoh = (s.get("ogohlantirish") or "").strip()
+    «Assalomu alaykum! ... Men sun'iy intellekt yordamchisiman... Sizga qanday yordam bera olaman?»
+    til="ru": avval ruscha gaplashgan mijoz uchun ruscha salom."""
+    if til == "ru":
+        salom = (s.get("salomlashish_ru") or "").strip()
+        if not salom:
+            kompaniya = (s.get("kompaniya_nomi") or "").strip()
+            ism = kirillga((s.get("operator_ismi") or "").strip())
+            salom = (f"Здравствуйте{', ' + kompaniya if kompaniya else ''}! "
+                     f"{'Я ' + ism + ', ' if ism else 'Я '}ассистент на основе искусственного интеллекта. Чем могу помочь?")
+        ogoh = (s.get("ogohlantirish_ru") or "").strip()
+    else:
+        salom = (s.get("salomlashish") or STANDART_SOZLAMALAR["salomlashish"]).strip()
+        ogoh = (s.get("ogohlantirish") or "").strip()
     if not ogoh:
         return salom
     gaplar = re.split(r"(?<=[.!?])\s+", salom)
@@ -218,7 +271,15 @@ def qongiroq_tugat(qongiroq_id: int, yakun: str = "") -> bool:
         if mijoz_xabarlari == 0:
             c.execute("DELETE FROM qongiroqlar WHERE id = ?", (qongiroq_id,))
             return False
-        c.execute("UPDATE qongiroqlar SET tugagan = ?, yakun = ? WHERE id = ?", (hozir(), yakun, qongiroq_id))
+        matnlar = " ".join(r[0] for r in c.execute(
+            "SELECT matn FROM xabarlar WHERE qongiroq_id = ? AND rol = 'mijoz'", (qongiroq_id,)
+        ))
+        til = matn_tili(matnlar)
+        c.execute("UPDATE qongiroqlar SET tugagan = ?, yakun = ?, til = ? WHERE id = ?", (hozir(), yakun, til, qongiroq_id))
+        if til:
+            c.execute(
+                "UPDATE mijozlar SET til = ? WHERE id = (SELECT mijoz_id FROM qongiroqlar WHERE id = ?)", (til, qongiroq_id)
+            )
         return True
 
 
@@ -236,6 +297,12 @@ def qongiroq_yangila(qongiroq_id: int, **maydonlar) -> None:
     sets = ", ".join(f"{k} = ?" for k in ruxsat)
     with ulanish() as c:
         c.execute(f"UPDATE qongiroqlar SET {sets} WHERE id = ?", (*ruxsat.values(), qongiroq_id))
+        if ruxsat.get("mijoz_id"):  # tahlil mijozni bog'ladi: suhbat tili mijozga ham yoziladi
+            c.execute(
+                "UPDATE mijozlar SET til = (SELECT til FROM qongiroqlar WHERE id = ?) "
+                "WHERE id = ? AND (SELECT til FROM qongiroqlar WHERE id = ?) != ''",
+                (qongiroq_id, ruxsat["mijoz_id"], qongiroq_id),
+            )
 
 
 def xabar_qosh(qongiroq_id: int, rol: str, matn: str, manba: str = "matn", kechikish_ms: int | None = None) -> dict:
@@ -249,7 +316,7 @@ def xabar_qosh(qongiroq_id: int, rol: str, matn: str, manba: str = "matn", kechi
 
 
 _ROYXAT_SQL = """
-SELECT q.id, q.boshlangan, q.tugagan, q.rejim, q.mijoz_id, q.xulosa, q.telefon,
+SELECT q.id, q.boshlangan, q.tugagan, q.rejim, q.mijoz_id, q.xulosa, q.telefon, q.til,
        mj.ism AS mijoz_ismi,
        COUNT(x.id) AS xabarlar_soni,
        (SELECT matn FROM xabarlar WHERE qongiroq_id = q.id AND rol = 'mijoz' ORDER BY id LIMIT 1) AS birinchi_gap,
@@ -402,6 +469,21 @@ def mijoz_ol(mijoz_id: int) -> dict | None:
         "murojaatlar": murojaatlar_royxati(mijoz_id=mijoz_id),
         "qongiroqlar": qongiroqlar_royxati(mijoz_id=mijoz_id),
     }
+
+
+def telefon_tili(telefon: str) -> str:
+    """Shu raqam egasi avval qaysi tilda gaplashgan: mijoz kartasidan, bo'lmasa oxirgi qo'ng'iroqdan. Bilinmasa ""."""
+    raqam = telefon_raqamlari(telefon)
+    if len(raqam) < 7:
+        return ""
+    mijoz = mijoz_telefon_boyicha(telefon)
+    if mijoz and mijoz.get("til"):
+        return mijoz["til"]
+    with ulanish() as c:
+        for q in c.execute("SELECT telefon, til FROM qongiroqlar WHERE til != '' AND telefon != '' ORDER BY id DESC"):
+            if telefon_raqamlari(q["telefon"]) == raqam:
+                return q["til"]
+    return ""
 
 
 def mijoz_telefon_boyicha(telefon: str) -> dict | None:

@@ -51,6 +51,7 @@ async function mijozlarniYukla() {
     tr.onkeydown = (e) => e.key === "Enter" && tr.onclick();
     const ism = el("td", "ism-katak", m.ism || "Ismsiz mijoz");
     if (!m.ism) ism.classList.add("muted");
+    if (m.til === "ru") ism.append(" ", tilBelgisi());
     const holat = el("td");
     holat.appendChild(holatBelgisi(m.holat));
     const ochiq = el("td", "raqam", m.ochiq_murojaatlar || "—");
@@ -102,6 +103,7 @@ async function mijozTafsiloti(id) {
   const h1 = el("h1", "", m.ism || "Ismsiz mijoz");
   const qator = el("p", "mijoz-meta");
   qator.append(holatBelgisi(m.holat), el("span", "telefon", m.telefon || "Telefon kiritilmagan"));
+  if (m.til === "ru") qator.appendChild(el("span", "belgi b-lid", "Ruscha gaplashadi"));
   nom.append(h1, qator);
   const amallar = el("div", "tafsilot-tugmalar");
   const tahrir = el("button", "tugma chiziqli", "Tahrirlash");

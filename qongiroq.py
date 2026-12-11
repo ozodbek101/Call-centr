@@ -138,6 +138,10 @@ class Qongiroq:
     async def _bayt_yubor(self, bayt: bytes) -> None:
         raise NotImplementedError
 
+    def tanish_til(self) -> str:
+        """Mijoz avval qaysi tilda gaplashgan (telefon qo'ng'irog'ida aniqlanadi). Veb-qo'ng'iroqda noma'lum."""
+        return ""
+
     def sozlamalar(self) -> dict:
         """Kompaniya sozlamalari; voris klass mijoz haqidagi ma'lumotni qo'shishi mumkin."""
         return db.sozlamalarni_ol()
@@ -220,7 +224,7 @@ class Qongiroq:
         # Ulanishlarni oldindan ochamiz: mijozning birinchi gapi tezroq qayta ishlanadi
         fon_vazifa(isitish(s.get("ovoz_id") or None))
         await self.json(type="boshlandi", qongiroq_id=self.id)
-        await self.tayyor_gap(db.salom_matni(s), s, 0)
+        await self.tayyor_gap(db.salom_matni(s, self.tanish_til() or "uz"), s, 0)
         if self.ovozli and xizmatlar_holati()["tts"]:
             fon_vazifa(self._jimlik_ovozlarini_tayyorla(s))
 

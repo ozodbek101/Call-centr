@@ -32,6 +32,13 @@ const sana = (iso) => {
 const davomiylik = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const soniya = (ms) => (ms ? (ms / 1000).toFixed(1).replace(".", ",") + " s" : "—");
 
+// Ruscha gaplashgan mijoz va suhbat belgisi
+function tilBelgisi() {
+  const b = el("span", "til-belgi", "RU");
+  b.title = "Ruscha gaplashgan";
+  return b;
+}
+
 function bildir(matn, turi = "") {
   const b = el("div", "bildirishnoma " + turi, matn);
   $("#bildirishnomalar").appendChild(b);
@@ -948,6 +955,7 @@ async function tarixniYukla(tanlanganId) {
       b.dataset.id = q.id;
       const yuqori = el("span", "t-yuqori");
       yuqori.append(el("span", "", sana(q.boshlangan)), el("span", "", q.tugagan ? davomiylik((new Date(q.tugagan) - new Date(q.boshlangan)) / 1000) : "davom etmoqda"));
+      if (q.til === "ru") yuqori.appendChild(tilBelgisi());
       const kim = [q.rejim === "telefon" ? `Telefon ${q.telefon || ""}`.trim() : "", q.mijoz_ismi, `${q.xabarlar_soni} ta xabar`];
       b.append(yuqori, el("span", "t-gap", q.birinchi_gap || "(matn yo'q)"), el("span", "muted", kim.filter(Boolean).join(", ")));
       b.onclick = () => tafsilotniOch(q.id);

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 
-__all__ = ["tts_uchun_tozala", "son_sozga"]
+__all__ = ["tts_uchun_tozala", "son_sozga", "rus_tts_tozala"]
 
 # --- Sonlarni so'zga o'girish ----------------------------------------------
 
@@ -172,6 +172,20 @@ def tts_uchun_tozala(matn: str) -> str:
     t = re.sub(r"\s+", " ", t)
     t = re.sub(r"\s+([,.!?;:])", r"\1", t)
     return t.strip()
+
+
+def rus_tts_tozala(matn: str) -> str:
+    """Ruscha matn uchun faqat belgilarni tozalaydi: rus ovozi sonlarni o'zi to'g'ri o'qiydi."""
+    if not matn:
+        return ""
+    t = _BOSHLIQLAR.sub(" ", matn)
+    t = _MD_HAVOLA.sub(r"\1", t)
+    t = _MD_SARLAVHA_ROYXAT.sub("", t)
+    t = _MD_BELGILAR.sub("", t)
+    t = _MINGLIK_PROBEL.sub(lambda m: m.group(0).replace(" ", ""), t)  # 1 500 000 -> 1500000 (bir son)
+    t = re.sub(r"[\U0001F000-\U0001FAFF\u2600-\u27BF]", "", t)  # emoji
+    t = re.sub(r"\s+", " ", t)
+    return re.sub(r"\s+([,.!?;:])", r"\1", t).strip()
 
 
 if __name__ == "__main__":

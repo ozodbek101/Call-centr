@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600&family=Unbounded:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/style.css?v=13">
+<link rel="stylesheet" href="/static/style.css?v=14">
 </head>
 <body>
 
@@ -305,6 +305,14 @@
         <input name="ogohlantirish" placeholder="Men sun'iy intellekt yordamchisiman, suhbatimiz xizmat sifati uchun yozib olinadi.">
         <small>Salomdagi savoldan oldin aytiladi. Mijoz AI bilan gaplashayotganini va suhbat yozib olinishini bilishi kerak: shaxsiy ma'lumotlar qonuni talabini yurist bilan tekshiring.</small>
       </label>
+      <details class="ruscha-salom">
+        <summary>Ruscha salomlashuv</summary>
+        <p class="muted">Avval ruscha gaplashgan mijoz qayta qo'ng'iroq qilsa, AI ruscha salom beradi. Yangi mijozga salom o'zbekcha aytiladi; mijoz ruscha gapirsa, AI ruschaga o'tadi.</p>
+        <label>Salomlashish (ruscha)
+          <textarea name="salomlashish_ru" rows="2" placeholder="Bo'sh qolsa: «Здравствуйте, [kompaniya]! Я [operator ismi], ассистент на основе искусственного интеллекта. Чем могу помочь?»"></textarea>
+        </label>
+        <label>Ogohlantirish (ruscha)<input name="ogohlantirish_ru" placeholder="Разговор записывается."></label>
+      </details>
       <label>Kompaniya ma'lumotlari
         <textarea name="kompaniya_malumoti" rows="11" placeholder="Xizmatlar va narxlar:
 Uy interneti 50 Mbit/s — oyiga 150 000 so'm
@@ -411,10 +419,10 @@ Manzil: Toshkent, Chilonzor tumani."></textarea>
 
 <div class="bildirishnomalar" id="bildirishnomalar" aria-live="assertive"></div>
 
-<script src="/static/app.js?v=13"></script>
-<script src="/static/crm.js?v=13"></script>
-<script src="/static/mahsulot.js?v=13"></script>
-<script src="/static/hisobot.js?v=13"></script>
-<script src="/static/xodimlar.js?v=13"></script>
+<script src="/static/app.js?v=14"></script>
+<script src="/static/crm.js?v=14"></script>
+<script src="/static/mahsulot.js?v=14"></script>
+<script src="/static/hisobot.js?v=14"></script>
+<script src="/static/xodimlar.js?v=14"></script>
 </body>
 </html>

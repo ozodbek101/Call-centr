@@ -288,10 +288,19 @@ class TelefonQongiroq(Qongiroq):
     async def tingla(self) -> None:
         raise NotImplementedError
 
+    def tanish_til(self) -> str:
+        """Bu raqam egasi avval qaysi tilda gaplashgan ("ru" bo'lsa, salom ruscha). Bir marta aniqlanadi."""
+        if not hasattr(self, "_tanish_til"):
+            self._tanish_til = db.telefon_tili(self.telefon) if self.telefon else ""
+        return self._tanish_til
+
     def sozlamalar(self) -> dict:
         s = dict(super().sozlamalar())
         if self.telefon:
             haqida = [f"Telefon raqami ma'lum: {db.telefon_formatla(self.telefon)}. Raqamini so'rama."]
+            if self.tanish_til() == "ru":
+                haqida.append("Bu mijoz avval ruscha gaplashgan: salom ruscha aytildi, suhbatni ruscha olib bor "
+                              "(mijoz o'zbekcha gapirsa, o'zbekchaga o't).")
             if ism := self.mijoz_ismi():
                 haqida.append(f"Bu mijoz avval murojaat qilgan, ismi: {ism}. Ismini qayta so'rama.")
             # Buyurtmalar tarixi qo'ng'iroq boshida bir marta olinadi: AI uni o'zi so'rab vaqt yo'qotmasin
@@ -610,7 +619,7 @@ class TelefonQongiroq(Qongiroq):
         log.info("Telefon #%d: Gemini Live rejimi (%s)", self.id, live.LIVE_MODEL)
 
     async def _live_salomlash(self) -> bool:
-        salom = db.salom_matni(self.sozlamalar())
+        salom = db.salom_matni(self.sozlamalar(), self.tanish_til() or "uz")
         try:
             await self.live.ayt(self.salom_korsatmasi(salom))
             return True

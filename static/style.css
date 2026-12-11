@@ -697,3 +697,11 @@ body:not([data-rol="menejer"]) .faqat-menejer { display: none !important; }
 .kirish-xato { background: var(--anor-och); color: #A3273D; padding: 10px 12px; border-radius: var(--r-kichik); font-size: 14px; }
 .kirish-izoh { font-size: 13px; text-align: center; }
 .kirish-buyruq { margin: 0; background: var(--tosh); padding: 12px 14px; border-radius: var(--r-kichik); overflow-x: auto; font-size: 13px; }
+
+/* Til belgisi (ruscha gaplashgan) */
+.til-belgi { display: inline-block; font: 600 10px/16px var(--f-ui); letter-spacing: .04em; padding: 0 6px; border-radius: 4px;
+  background: #E6EAF7; color: var(--lojuvard); vertical-align: middle; }
+.ruscha-salom { border: 1px solid var(--chiziq); border-radius: var(--r-orta); padding: 12px 16px; background: var(--oq); }
+.ruscha-salom summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+.ruscha-salom[open] { display: grid; gap: 12px; }
+.ruscha-salom[open] summary { margin-bottom: 2px; }
