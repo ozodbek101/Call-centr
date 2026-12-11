@@ -1,0 +1,21 @@
+# Sado AI call-markaz (veb-panel, telefon, Telegram bot). O'rnatiladi: deploy/ornatish.sh
+[Unit]
+Description=Sado AI call-markaz
+After=network-online.target sado-crm.service
+Wants=network-online.target
+
+[Service]
+User=sado
+WorkingDirectory=/opt/sado
+# Serverga xos sozlamalar (.env dagidan ustun turadi): SIP paroli, tashqi IP, CRM papkasi
+EnvironmentFile=/etc/sado.env
+# Veb-panel faqat serverning o'zida ochiq: unga SSH tunnel orqali kiriladi (domen va HTTPS bo'lguncha)
+ExecStart=/opt/sado/.venv/bin/python -m uvicorn main:app --host 127.0.0.1 --port 8001
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

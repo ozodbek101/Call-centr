@@ -1,0 +1,18 @@
+# CRM va ombor (Proekt). Faqat serverning o'zida ochiq (127.0.0.1:8002).
+[Unit]
+Description=Sado CRM va ombor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=sado
+WorkingDirectory=/opt/Proekt
+ExecStart=/opt/Proekt/.venv/bin/python -m uvicorn main:app --host 127.0.0.1 --port 8002
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -12,7 +12,7 @@ Kodda hammasi tayyor va simulyatorda sinalgan:
 - `telefon.py` — Asterisk ko'prigi (AudioSocket, 127.0.0.1:9092). Sado ishga tushganda o'zi ochiladi.
 - Mijoz gapi qayerda tugashini server o'zi aniqlaydi, operatorni bo'lish mumkin. Xayrlashuvda yoki uzoq jimlikda go'shak o'zi qo'yiladi.
 - Qo'ng'iroq qilgan raqam CRMga yoziladi. AI raqamni so'ramaydi. Avval qo'ng'iroq qilgan mijozning ismini biladi.
-- `asterisk/` — Asterisk sozlamalari va serverdagi xizmat fayli.
+- `asterisk/` — Asterisk sozlamalari. `deploy/` — serverga o'rnatish skriptlari va xizmat fayllari.
 
 ## Tekin sinov: Wi-Fi + Zoiper (server va raqamsiz)
 
@@ -133,35 +133,109 @@ SADO_JONLI=1 .venv/bin/python -m pytest -m jonli
 
 | Nima | Izoh |
 |---|---|
-| **VPS server** | Ubuntu 24.04, 1 GB RAM yetadi, ochiq (public) IP manzil. Toshkentdagi data-markaz bo'lsa, ovoz kechikishi kamroq. |
+| **VPS server** | Ubuntu 24.04, 2 GB RAM, statik IP. Hozir Amazon Lightsail Frankfurt. Real mijozlar ko'payganda shaxsiy ma'lumotlar qonuni uchun Toshkentdagi serverga ko'chiriladi, skriptlar o'sha-o'sha. |
 | **SIP provayder** | 71 kodli raqam, kiruvchi qo'ng'iroqlar uchun SIP trunk, 2 ta liniya, G.711 kodek. |
 | **Zoiper** | Telefoningizga bepul ilova — raqam olishdan oldin sinash uchun. |
 
-## 1. Serverga o'rnatish
+## 1. Serverga o'rnatish (Amazon Lightsail)
 
-Serverga kiring (`ssh root@SERVER_IP`) va quyidagilarni bajaring.
+### Server ochish
+
+Lightsail → **Create instance**:
+
+- **Region:** Frankfurt (eu-central-1). Toshkentgacha taxminan 70–90 ms.
+- **Platform:** Linux, **Blueprint:** OS Only → **Ubuntu 24.04 LTS**.
+- **SSH key:** standart kalitni yuklab oling (*Download default key*). Faylni kompyuterda
+  `~/.ssh/sado-server.pem` deb saqlang va terminalda bajaring: `chmod 600 ~/.ssh/sado-server.pem`.
+- **Plan:** 2 GB RAM.
+
+Instance ochilgach:
+
+1. **Networking → Static IP** yarating va shu serverga ulang. Ulangan statik IP tekin. Bu IP o'zgarmaydi.
+2. **Networking → IPv4 Firewall:** SSH (22/tcp) allaqachon ochiq. Yana ikkita qoida qo'shing:
+   - Custom, **UDP 5070**: Zoiper (SIP);
+   - Custom, **UDP 10000–10199**: ovoz (RTP).
+
+   80/443 va 8001/8002 portlarni ochmang. Panelga SSH tunnel orqali kiriladi.
+
+### O'rnatish (kompyuterdan, «Call center» papkasida)
 
 ```bash
-apt update && apt install -y asterisk python3-venv ufw
+IP=SERVER_IP   # Lightsail'dagi Static IP
+scp -i ~/.ssh/sado-server.pem deploy/* ubuntu@$IP:
+ssh -i ~/.ssh/sado-server.pem ubuntu@$IP "sudo bash ornatish.sh $IP"
+deploy/yuklash.sh $IP --birinchi
+```
+
+Bu buyruqlar quyidagilarni bajaradi:
+
+- `ornatish.sh` serverni tayyorlaydi:
+  - Python, ffmpeg va swap o'rnatiladi;
+  - Toshkent vaqt mintaqasi qo'yiladi;
+  - `sado` foydalanuvchisi yaratiladi;
+  - ikkita xizmat ishga tushiriladi: `sado` (8001) va `sado-crm` (8002);
+  - Zoiper uchun tasodifiy parol yaratiladi va `/etc/sado.env` ga yoziladi.
+- `yuklash.sh --birinchi` kompyuterdan serverga ko'chiradi:
+  - kod va CRM (`../Proekt`);
+  - `.env` fayllari;
+  - mijozlar bazasi, CRM bazasi, suhbat yozuvlari va mahsulot rasmlari.
+
+**Muhim: shundan keyin asosiy nusxa serverdagisi.** Kompyuterdagi Sado'ni to'xtating, aks holda ikkita
+Telegram bot bir-biriga xalaqit beradi (409 xatosi). Agar kompyuterda Sado sinov uchun kerak bo'lsa,
+uning `.env` fayliga `TELEGRAM_BOT=0` qo'shing.
+
+### Kodni yangilash
+
+Kompyuterda o'zgartirib, git'ga saqlagandan keyin:
+
+```bash
+deploy/yuklash.sh SERVER_IP
+```
+
+Bu buyruq faqat kodni yuklaydi. Serverdagi bazalar, yozuvlar va `.env` fayllariga tegilmaydi.
+`--birinchi` ikkinchi marta ishlamaydi: u serverdagi yangi mijozlarni eski nusxa bilan almashtirib yuborardi.
+
+### Zoiper bilan qo'ng'iroq
+
+Paroli: `ssh -i ~/.ssh/sado-server.pem ubuntu@SERVER_IP sudo grep SINOV_SIP_PAROL /etc/sado.env`
+
+Zoiper → yangi hisob → SIP:
+
+- Foydalanuvchi: `sado`
+- Parol: yuqoridagi buyruq chiqargan parol
+- Domain: `SERVER_IP:5070`
+- Transport: UDP
+
+Endi Zoiper uy Wi-Fi'siga emas, internetga ulanadi. Mobil internetda ham ishlaydi.
+
+Parol himoyasi ham bor: 10 marta noto'g'ri parol yuborgan IP manzil 1 soatga bloklanadi.
+
+### Kuzatish
+
+```bash
+ssh -i ~/.ssh/sado-server.pem ubuntu@SERVER_IP
+sudo systemctl status sado sado-crm
+sudo journalctl -u sado -f          # jonli log
+tail -f /opt/sado/logs/sado.log
+```
+
+Zaxira nusxa: Telegram bot har kuni soat 22:00 da bazani menejer chatiga yuboradi (`BACKUP_SOAT`).
+Lightsail'da qo'shimcha ravishda **Snapshots → Enable automatic snapshots** ni yoqing: butun serverning
+kunlik nusxasi, oyiga taxminan 1–2 dollar.
+
+## 1b. Asterisk (provayder ulanganda)
+
+Raqam va SIP provayder bo'lguncha Asterisk kerak emas: Zoiper to'g'ridan-to'g'ri Sado'ga ulanadi.
+Provayder ulanganda:
+
+```bash
+sudo apt install -y asterisk
 asterisk -rx "module show like audiosocket"   # "app_audiosocket.so" va "res_audiosocket.so" ko'rinishi kerak
+sudo sed -i 's/^SINOV_SIP=1/SINOV_SIP=0/; s/^AUDIOSOCKET_OCHIQ=0/AUDIOSOCKET_OCHIQ=1/' /etc/sado.env
+sudo systemctl restart sado
 ```
 
-Loyihani kompyuteringizdan serverga ko'chirish (kompyuteringizda, "Call center" papkasidan):
-
-```bash
-rsync -av --exclude .venv --exclude __pycache__ --exclude data ./ root@SERVER_IP:/opt/sado/
-```
-
-Serverda:
-
-```bash
-useradd --system --home /opt/sado sado
-cd /opt/sado && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-mkdir -p data && chown -R sado:sado /opt/sado
-cp asterisk/sado.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now sado
-```
-
-`.env` fayli ham ko'chiriladi (unda kalitlar bor). Uni boshqa joyga yubormang.
+Lightsail firewall'da 5070/udp o'rniga **5060/udp** ni oching.
 
 ## 2. Asterisk sozlamalari
 

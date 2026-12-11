@@ -1,11 +1,14 @@
 """Sinov uchun kichik SIP server: telefondagi Zoiper/Linphone Wi-Fi orqali to'g'ridan-to'g'ri qo'ng'iroq qiladi.
 
 Asterisk, VPS va telefon raqamisiz AI operatorni haqiqiy telefon qo'ng'irog'ida sinash uchun.
-Faqat lokal tarmoqda sinov uchun: autentifikatsiya yo'q. Ishlab chiqarishda Asterisk ishlatiladi
-(TELEFON.md ga qarang).
+Uyda Wi-Fi'da parolsiz ishlaydi. Serverda (internetda) parol shart: SINOV_SIP_IP berilsa-yu,
+SINOV_SIP_PAROL bo'lmasa, server ishga tushmaydi (begona odam AI'ga qo'ng'iroq qilib, Gemini hisobini
+sarflamasin). Raqam va provayder ulanganda Asterisk ishlatiladi (TELEFON.md ga qarang).
 
 .env:  SINOV_SIP=1          — yoqish (sukut bo'yicha o'chiq)
        SINOV_SIP_PORT=5060  — SIP porti (UDP)
+       SINOV_SIP_LOGIN=sado, SINOV_SIP_PAROL=...  — Zoiper hisobining login va paroli (SIP digest)
+       SINOV_SIP_IP=        — serverning tashqi IP manzili (bulutda server ichki IP orqasida turadi)
 
 Qo'llab-quvvatlanadi: REGISTER, OPTIONS, INVITE (PCMU/PCMA, 8 kHz), ACK, BYE, CANCEL.
 Chiquvchi qo'ng'iroq (qongiroq_qil): server ro'yxatdan o'tgan telefonga o'zi INVITE yuboradi.
@@ -14,10 +17,13 @@ Chiquvchi qo'ng'iroq (qongiroq_qil): server ro'yxatdan o'tgan telefonga o'zi INV
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import logging
 import os
 import random
 import re
+import secrets
 import socket
 import struct
 import time
@@ -28,6 +34,12 @@ from telefon import KADR_BAYT, TelefonQongiroq
 log = logging.getLogger("voice-call-center")
 
 SIP_PORT = int(os.getenv("SINOV_SIP_PORT") or 5060)
+SIP_LOGIN = os.getenv("SINOV_SIP_LOGIN", "sado").strip() or "sado"
+SIP_PAROL = os.getenv("SINOV_SIP_PAROL", "").strip()
+TASHQI_IP = os.getenv("SINOV_SIP_IP", "").strip()
+REALM = "sado"
+NONCE_S = 300                 # nonce shuncha soniya amal qiladi
+XATO_SONI, XATO_S, BLOK_S = 10, 600, 3600  # 10 daqiqada 10 xato parol -> IP 1 soat e'tiborsiz
 RTP_PORTLAR = range(10000, 10200, 2)
 PT_PCMU, PT_PCMA = 0, 8
 
@@ -118,7 +130,9 @@ def _bitta(sarlavhalar, nom: str) -> str:
 
 
 def _mening_ip(manzil: str) -> str:
-    """Telefon bizga qaysi IP orqali yetib kelayotgan bo'lsa, o'sha lokal IP."""
+    """Telefon bizga qaysi IP orqali yetib kelayotgan bo'lsa, o'sha lokal IP (serverda — tashqi IP)."""
+    if TASHQI_IP:
+        return TASHQI_IP
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.connect((manzil, 9))
         return s.getsockname()[0]
@@ -242,9 +256,27 @@ class SipQongiroq(TelefonQongiroq):
                 log.info("Telefon #%d: %s", self.id, rtp.hisobot())
 
 
+def _md5(matn: str) -> str:
+    return hashlib.md5(matn.encode()).hexdigest()
+
+
+def _digest_maydonlar(sarlavha: str) -> dict[str, str]:
+    return {k.lower(): (q if q is not None and q != "" else v) for k, q, v in
+            re.findall(r'(\w+)\s*=\s*(?:"([^"]*)"|([^,\s]+))', sarlavha)}
+
+
+def digest_javob(usul: str, uri: str, nonce: str, login: str, parol: str, nc: str = "", cnonce: str = "", qop: str = "") -> str:
+    """RFC 2617 digest javobi (telefon hisoblaydi, server tekshiradi)."""
+    ha1, ha2 = _md5(f"{login}:{REALM}:{parol}"), _md5(f"{usul}:{uri}")
+    return _md5(f"{ha1}:{nonce}:{nc}:{cnonce}:{qop}:{ha2}" if qop else f"{ha1}:{nonce}:{ha2}")
+
+
 class SipServer(asyncio.DatagramProtocol):
     def __init__(self) -> None:
         self.transport: asyncio.DatagramTransport | None = None
+        self.nonslar: dict[str, float] = {}
+        self.xatolar: dict[str, list[float]] = {}
+        self.bloklangan: dict[str, float] = {}
         self.qongiroqlar: dict[str, SipQongiroq] = {}
         self.javoblar: dict[str, bytes] = {}  # INVITE qayta kelsa, o'sha 200 OK qayta yuboriladi
         self.chiquvchi: dict[str, asyncio.Queue] = {}  # o'zimiz yuborgan INVITE larga javoblar (Call-ID bo'yicha)
@@ -296,12 +328,45 @@ class SipServer(asyncio.DatagramProtocol):
         self.transport.sendto(paket, addr)
         return paket
 
+    def _ruxsat(self, usul: str, sarlavhalar, addr) -> bool:
+        """Parol o'rnatilgan bo'lsa: SIP digest. To'g'ri bo'lmasa 401 qaytaradi va False."""
+        if not SIP_PAROL:
+            return True
+        hozir = time.time()
+        auth = _bitta(sarlavhalar, "authorization")
+        if auth[:6].lower() == "digest":
+            p = _digest_maydonlar(auth[6:])
+            nonce = p.get("nonce", "")
+            if p.get("username") == SIP_LOGIN and hozir - self.nonslar.get(nonce, 0) < NONCE_S:
+                kutilgan = digest_javob(usul, p.get("uri", ""), nonce, SIP_LOGIN, SIP_PAROL, p.get("nc", ""), p.get("cnonce", ""), p.get("qop", ""))
+                if hmac.compare_digest(kutilgan, p.get("response", "")):
+                    self.xatolar.pop(addr[0], None)
+                    return True
+            if nonce in self.nonslar:  # eskirgan nonce emas, haqiqatan noto'g'ri login/parol
+                x = [t for t in self.xatolar.get(addr[0], []) if hozir - t < XATO_S] + [hozir]
+                self.xatolar[addr[0]] = x
+                log.warning("Sinov SIP: noto'g'ri login/parol (%s, %d-marta)", addr[0], len(x))
+                if len(x) >= XATO_SONI:
+                    self.bloklangan[addr[0]] = hozir + BLOK_S
+                    log.warning("Sinov SIP: %s 1 soatga bloklandi", addr[0])
+                    return False
+        self.nonslar = {n: t for n, t in self.nonslar.items() if hozir - t < NONCE_S}
+        nonce = secrets.token_hex(16)
+        self.nonslar[nonce] = hozir
+        self._javob(addr, "401 Unauthorized", sarlavhalar,
+                    [f'WWW-Authenticate: Digest realm="{REALM}", nonce="{nonce}", algorithm=MD5, qop="auth"'], to_tag=_tag())
+        return False
+
     def _sorov(self, matn: str, addr) -> None:
+        if self.bloklangan.get(addr[0], 0) > time.time():
+            return  # parolni taxmin qilayotgan manzil: javob ham bermaymiz
         bosh, sarlavhalar, tana = _tahlil(matn)
         usul = bosh.split(" ", 1)[0].upper()
         call_id = _bitta(sarlavhalar, "call-id")
 
         cseq = _bitta(sarlavhalar, "cseq")
+        if usul == "REGISTER" and not self._ruxsat(usul, sarlavhalar, addr):
+            return
         if usul == "REGISTER":
             kontakt = _bitta(sarlavhalar, "contact")
             if kontakt and "expires=" not in kontakt.lower() and kontakt != "*":
@@ -322,6 +387,8 @@ class SipServer(asyncio.DatagramProtocol):
             kalit = f"{call_id}|{cseq}"
             if kalit in self.javoblar:  # aynan shu INVITE qayta keldi
                 self.transport.sendto(self.javoblar[kalit], addr)
+                return
+            if call_id not in self.qongiroqlar and not self._ruxsat(usul, sarlavhalar, addr):
                 return
             asyncio.get_running_loop().create_task(self._invite(sarlavhalar, tana, addr, kalit))
         elif usul == "ACK":
@@ -547,6 +614,9 @@ def _tag() -> str:
 async def ishga_tushir() -> asyncio.DatagramTransport | None:
     if os.getenv("SINOV_SIP", "0") != "1":
         return None
+    if TASHQI_IP and not SIP_PAROL:
+        log.error("Sinov SIP ishga tushmadi: serverda (SINOV_SIP_IP) SINOV_SIP_PAROL bo'lishi shart")
+        return None
     try:
         transport, protokol = await asyncio.get_running_loop().create_datagram_endpoint(SipServer, local_addr=("0.0.0.0", SIP_PORT))
     except OSError as e:
@@ -555,7 +625,11 @@ async def ishga_tushir() -> asyncio.DatagramTransport | None:
     global _SERVER
     _SERVER = protokol
     _HOLAT["yoqilgan"] = True
-    log.info("Sinov SIP server: Zoiper'da server manzili %s:%d (faqat shu Wi-Fi tarmog'ida)", lokal_ip(), SIP_PORT)
+    if TASHQI_IP:
+        log.info("Sinov SIP server: Zoiper'da server %s:%d, login %s (parol .env da)", TASHQI_IP, SIP_PORT, SIP_LOGIN)
+    else:
+        log.info("Sinov SIP server: Zoiper'da server manzili %s:%d (faqat shu Wi-Fi tarmog'ida)%s",
+                 lokal_ip(), SIP_PORT, ", parol bilan" if SIP_PAROL else "")
     return transport
 
 
