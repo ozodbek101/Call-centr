@@ -52,6 +52,21 @@ _TUGATISH = types.Tool(function_declarations=[types.FunctionDeclaration(
                 "qo'ng'iroq tugatiladi.",
 )])
 
+_OPERATOR = types.FunctionDeclaration(
+    name="operatorga_ulash",
+    description="Mijoz jonli operator (odam) bilan gaplashmoqchi, suhbat yozib olinishiga rozi emas yoki "
+                "savoliga sen javob bera olmading: so'rov menejerga yuboriladi, u mijozga o'zi qo'ng'iroq qiladi.",
+    parameters=types.Schema(
+        type=types.Type.OBJECT,
+        properties={
+            "mijoz_ismi": types.Schema(type=types.Type.STRING, description="Mijoz ismi (aytgan bo'lsa)"),
+            "mijoz_telefoni": types.Schema(
+                type=types.Type.STRING, description="Mijoz raqami. Qo'ng'iroq qilgan raqam ma'lum bo'lsa, bo'sh qoldir"),
+            "sabab": types.Schema(type=types.Type.STRING, description="Nima uchun operator kerak, qisqa"),
+        },
+    ),
+)
+
 _client: genai.Client | None = None
 
 # AI xayrlashib, qongiroqni_tugatish funksiyasini chaqirmay qolsa ham qo'ng'iroq tugashi uchun
@@ -99,11 +114,10 @@ def korsatma(sozlamalar: dict) -> str:
 
 def _vositalar(s: dict) -> types.Tool:
     """CRM funksiyalari. Buyurtmalar tarixi oldindan olingan bo'lsa, AI uni qayta so'rab vaqt yo'qotmasin."""
-    if not s.get("tarix_tekshirildi"):
-        return _CRM_DECLARATIONS
     return types.Tool(function_declarations=[
-        f for f in _CRM_DECLARATIONS.function_declarations if f.name != "mijoz_tarixini_tekshirish"
-    ])
+        f for f in _CRM_DECLARATIONS.function_declarations
+        if not (s.get("tarix_tekshirildi") and f.name == "mijoz_tarixini_tekshirish")
+    ] + [_OPERATOR])
 
 
 # --- Audio chastotasini o'zgartirish ------------------------------------------
@@ -431,6 +445,13 @@ class LiveSuhbat:
             natija = "Qo'ng'iroq tugatiladi. Boshqa hech narsa dema."
             self._tugatildi = True
             await self.egasi.live_tugatish()
+        elif fc.name == "operatorga_ulash":
+            import jonli_operator
+            try:
+                natija = await jonli_operator.sorov(self.egasi, args)
+            except Exception as e:
+                log.exception("operatorga_ulash xatosi")
+                natija = f"Xatolik: {e}. Mijozga menejer tez orada qo'ng'iroq qilishini ayt."
         else:
             fn = _CRM_TOOLS_MAP.get(fc.name)
             try:

@@ -1,0 +1,2 @@
+# Testlar uchun: .venv/bin/pip install -r requirements-dev.txt
+pytest

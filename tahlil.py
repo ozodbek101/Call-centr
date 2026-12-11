@@ -124,6 +124,9 @@ async def qongiroqni_tahlil_qil(qongiroq_id: int) -> dict:
             "keyingi_qadam": tahlil.keyingi_qadam,
             "mijoz_id": mijoz["id"] if mijoz else None,
         }
+        if murojaat and murojaat["mavzu"] == "Jonli operator so'radi":
+            # Mijoz odam so'ragan: menejer buni darhol ko'rishi kerak, mavzu va keyingi qadam qolsin
+            maydonlar = {"xulosa": f"{tahlil.xulosa}\n\n{murojaat['xulosa']}", "mijoz_id": maydonlar["mijoz_id"]}
         if murojaat:
             murojaat = db.murojaat_yangila(murojaat["id"], maydonlar)
         else:

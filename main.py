@@ -28,15 +28,18 @@ yana jim qolsa xayrlashib qo'ng'iroqni tugatadi.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 import logging.handlers
+import os
+import secrets
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -84,6 +87,30 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="O'zbekcha Voice AI call-markaz", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def basic_auth_middleware(request: Request, call_next):
+    parol = os.getenv("PANEL_PAROL", "").strip()
+    if not parol:
+        return await call_next(request)
+    login = os.getenv("PANEL_LOGIN", "admin").strip() or "admin"
+    auth = request.headers.get("Authorization", "")
+    if auth.startswith("Basic "):
+        try:
+            decoded = base64.b64decode(auth[6:]).decode("utf-8")
+            u, p_val = decoded.split(":", 1)
+            if secrets.compare_digest(u, login) and secrets.compare_digest(p_val, parol):
+                return await call_next(request)
+        except Exception:
+            pass
+    return Response(
+        status_code=401,
+        headers={"WWW-Authenticate": 'Basic realm="Sado Call Center"'},
+        content="Kirish uchun login va parol talab qilinadi.",
+    )
+
+
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
@@ -105,7 +132,10 @@ async def oddiy_test() -> FileResponse:
 
 @app.get("/api/holat")
 async def api_holat() -> dict:
-    return xizmatlar_holati()
+    return {
+        **xizmatlar_holati(),
+        "crm_url": (os.getenv("PROEKT_URL") or "").rstrip("/"),
+    }
 
 
 @app.get("/api/sip")
@@ -152,6 +182,14 @@ async def api_qongiroq(qongiroq_id: int) -> dict:
     if q is None:
         raise HTTPException(404, "Qo'ng'iroq topilmadi")
     return q
+
+
+@app.get("/api/qongiroqlar/{qongiroq_id}/audio", include_in_schema=False)
+async def api_qongiroq_audio(qongiroq_id: int) -> FileResponse:
+    yol = db.YOZUV_PAPKA / f"{qongiroq_id}.wav"
+    if not yol.exists():
+        raise HTTPException(404, "Audio yozuv topilmadi")
+    return FileResponse(yol, media_type="audio/wav", headers={"Cache-Control": "no-cache"})
 
 
 @app.delete("/api/qongiroqlar/{qongiroq_id}")
@@ -426,5 +464,6 @@ async def ws_call(ws: WebSocket) -> None:
         await q.toxtat(hammasi=True)
         await q.live_yop()
         if db.qongiroq_tugat(q.id, q.yakun or "mijoz_qoydi"):
+            q.yozuvni_saqla()
             log.info("Qo'ng'iroq #%d yakunlandi, AI tahlili boshlandi", q.id)
             avto_tahlilni_boshla(q.id)

@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import array
 import asyncio
+import io
 import json
 import logging
 import math
 import time
+import wave
 
 from fastapi import WebSocket, WebSocketDisconnect
 
@@ -23,6 +25,7 @@ from tahlil import qongiroqni_tahlil_qil
 log = logging.getLogger("voice-call-center")
 
 MAKS_AUDIO_HAJMI = 10 * 1024 * 1024  # 10 MB
+MAKS_YOZUV_BAYT = 16000 * 2 * 60 * 15  # ~15 daqiqa (16 kHz, 16-bit mono)
 # Mijoz jim qolganda operator navbat bilan aytadigan gaplar; oxirgisidan keyin qo'ng'iroq tugaydi
 JIMLIK_GAPLARI = [
     "Meni eshityapsizmi?",
@@ -52,6 +55,23 @@ def avto_tahlilni_boshla(qongiroq_id: int) -> None:
         fon_vazifa(_avto_tahlil(qongiroq_id))
 
 
+def _pcm_16k(s: array.array, hz: int) -> bytes:
+    """Istalgan chastotadagi int16 mono PCM ni 16 kHz ga o'giradi."""
+    if not s:
+        return b""
+    if hz == 16000:
+        return s.tobytes()
+    nisbat = hz / 16000
+    n = int(len(s) / nisbat)
+    natija = array.array("h", bytes(2 * n))
+    for i in range(n):
+        j = i * nisbat
+        j0 = int(j)
+        j1 = min(j0 + 1, len(s) - 1)
+        natija[i] = int(s[j0] + (s[j1] - s[j0]) * (j - j0))
+    return natija.tobytes()
+
+
 # --- WebSocket qo'ng'iroq ---------------------------------------------------
 
 
@@ -70,6 +90,47 @@ class Qongiroq:
         self.vazifalar: set[asyncio.Task] = set()        # tugamagan barcha vazifalar
         self.javobdagilar: set[asyncio.Task] = set()     # javob aytilayotgan (bo'lish mumkin) vazifalar
         self._qulf = asyncio.Lock()  # "audio" sarlavhasi va uning baytlari aralashib ketmasin
+        self._yozuv_pcm = bytearray()
+
+    def yozuv_qosh(self, pcm16_16k: bytes) -> None:
+        if pcm16_16k and len(self._yozuv_pcm) < MAKS_YOZUV_BAYT:
+            self._yozuv_pcm.extend(pcm16_16k)
+
+    def yozuv_24k_qosh(self, pcm24: bytes) -> None:
+        if not pcm24 or len(self._yozuv_pcm) >= MAKS_YOZUV_BAYT:
+            return
+        s = array.array("h", pcm24[: len(pcm24) // 2 * 2])
+        self.yozuv_qosh(_pcm_16k(s, 24000))
+
+    def yozuv_wav_qosh(self, wav_bytes: bytes) -> None:
+        if not wav_bytes or len(self._yozuv_pcm) >= MAKS_YOZUV_BAYT:
+            return
+        try:
+            with wave.open(io.BytesIO(wav_bytes), "rb") as w:
+                if w.getsampwidth() != 2:
+                    return
+                hz, ch = w.getframerate(), w.getnchannels()
+                xom = w.readframes(w.getnframes())
+            s = array.array("h", xom[: len(xom) // 2 * 2])
+            if ch > 1:
+                s = s[::ch]
+            self.yozuv_qosh(_pcm_16k(s, hz))
+        except Exception:
+            pass
+
+    def yozuvni_saqla(self) -> None:
+        if len(self._yozuv_pcm) < 3200:  # 0.1 s dan kam bo'lsa saqlamaymiz
+            return
+        try:
+            db.YOZUV_PAPKA.mkdir(parents=True, exist_ok=True)
+            yol = db.YOZUV_PAPKA / f"{self.id}.wav"
+            with wave.open(str(yol), "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(16000)
+                w.writeframes(bytes(self._yozuv_pcm))
+        except Exception as e:
+            log.warning("Qo'ng'iroq #%d audio yozuvi saqlanmadi: %s", self.id, e)
 
     async def _matn_yubor(self, matn: str) -> None:
         raise NotImplementedError
@@ -96,6 +157,7 @@ class Qongiroq:
             await self._bayt_yubor(audio)
 
     async def audio_yubor(self, audio: bytes, n: int) -> None:
+        self.yozuv_wav_qosh(audio)
         # shield: javob bekor qilinsa ham sarlavha va baytlar juft holda yetib boradi
         await asyncio.shield(self._audio_juft(audio, n))
 
@@ -278,6 +340,7 @@ class Qongiroq:
         if len(audio) > MAKS_AUDIO_HAJMI:
             await self.json(type="xato", text="Audio juda katta: 10 MB dan oshmasin")
             return
+        self.yozuv_wav_qosh(audio)
         await self.holat("tanimoqda")
         matn = await stt_uzbek(audio)
         if oldingi:  # mijoz pauza qilib, gapini davom ettirgan: oldingi bo'lak birinchi yozilsin
@@ -339,6 +402,7 @@ class WebQongiroq(Qongiroq):
             await suhbat.yopish()
 
     async def live_kadr(self, pcm16: bytes) -> None:
+        self.yozuv_qosh(pcm16)
         if not live.QOLDA:  # Gemini o'zi aniqlaydi: kechikishni o'lchash uchun oxirgi baland kadr
             s = array.array("h", pcm16[: len(pcm16) // 2 * 2])
             if s and math.sqrt(sum(x * x for x in s) / len(s)) > self.NUTQ_RMS:
@@ -372,6 +436,7 @@ class WebQongiroq(Qongiroq):
             await self.json(type="yakun", sabab="jimlik")
 
     async def live_ovoz(self, pcm24: bytes) -> None:
+        self.yozuv_24k_qosh(pcm24)
         try:
             async with self._qulf:
                 await self.ws.send_bytes(pcm24)

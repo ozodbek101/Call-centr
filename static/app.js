@@ -179,7 +179,7 @@ function izohniYangila() {
 }
 
 /* ================= Router ================= */
-const SAHIFALAR = ["qongiroq", "mijozlar", "murojaatlar", "tarix", "hisobot", "mahsulotlar", "bilim"];
+const SAHIFALAR = ["qongiroq", "mijozlar", "murojaatlar", "tarix", "hisobot", "mahsulotlar", "crm", "bilim"];
 
 function router() {
   const [nom, idMatn] = (location.hash.replace("#/", "") || "qongiroq").split("/");
@@ -195,9 +195,21 @@ function router() {
   if (sahifa === "murojaatlar") murojaatlarSahifasi();
   if (sahifa === "mahsulotlar") mahsulotlarSahifasi();
   if (sahifa === "hisobot") hisobotSahifasi();
+  if (sahifa === "crm") crmSahifasi();
   murojaatHisobiniYangila();
 }
 window.addEventListener("hashchange", router);
+
+function crmSahifasi() {
+  const url = H.xizmat.crm_url || `${location.protocol}//${location.hostname}:8002`;
+  const freym = $("#crmFreym");
+  const havola = $("#crmTashqiHavola");
+  if (havola) havola.href = url;
+  if (freym && !freym.dataset.yuklangan) {
+    freym.src = url;
+    freym.dataset.yuklangan = "1";
+  }
+}
 
 /* ================= Xizmatlar holati ================= */
 async function xizmatlarniYukla() {
@@ -970,7 +982,18 @@ async function tafsilotniOch(id) {
 
   const ro = el("ol", "xabarlar");
   q.xabarlar.forEach((x) => xabarChiz(ro, x));
-  bolim.replaceChildren(bosh, aiXulosaBloki(q), ro);
+  const qismlar = [bosh, aiXulosaBloki(q)];
+  if (q.audio_bor) {
+    const audioQuti = el("div", "tarix-audio");
+    const audio = el("audio");
+    audio.controls = true;
+    audio.preload = "none";
+    audio.src = `/api/qongiroqlar/${q.id}/audio`;
+    audioQuti.append(audio);
+    qismlar.push(audioQuti);
+  }
+  qismlar.push(ro);
+  bolim.replaceChildren(...qismlar);
   ro.scrollTop = 0;
 }
 

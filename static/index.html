@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600&family=Unbounded:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/style.css?v=11">
+<link rel="stylesheet" href="/static/style.css?v=12">
 </head>
 <body>
 
@@ -44,6 +44,7 @@
       <a href="#/tarix" data-sahifa="tarix"><svg><use href="#i-list"/></svg><span class="uzun">Suhbatlar tarixi</span><span class="qisqa">Tarix</span></a>
       <a href="#/hisobot" data-sahifa="hisobot"><svg><use href="#i-chart"/></svg><span>Hisobot</span></a>
       <a href="#/mahsulotlar" data-sahifa="mahsulotlar"><svg><use href="#i-box"/></svg><span class="uzun">Mahsulotlar</span><span class="qisqa">Ombor</span></a>
+      <a href="#/crm" data-sahifa="crm"><svg><use href="#i-board"/></svg><span class="uzun">CRM Ombor</span><span class="qisqa">CRM</span></a>
       <a href="#/bilim" data-sahifa="bilim"><svg><use href="#i-book"/></svg><span class="uzun">Bilim bazasi</span><span class="qisqa">Bilim</span></a>
     </nav>
     <p class="yon-izoh">O'zbekcha ovozli AI operator. Test rejimi.</p>
@@ -240,6 +241,18 @@
     <div class="mahsulotlar" id="mahsulotRoyxat"></div>
   </main>
 
+  <!-- ================= CRM OMBOR ================= -->
+  <main class="sahifa" id="sahifa-crm" hidden>
+    <header class="sarlavha sarlavha-amal">
+      <div>
+        <h1>CRM va Ombor</h1>
+        <p class="muted">Buyurtmalar, ombor qoldig'i va Click/Payme to'lovlari boshqaruvi.</p>
+      </div>
+      <a class="tugma chiziqli" id="crmTashqiHavola" href="#/crm" target="_blank" rel="noopener">Yangi oynada ochish</a>
+    </header>
+    <iframe class="crm-freym" id="crmFreym" title="CRM Ombor"></iframe>
+  </main>
+
   <!-- ================= BILIM BAZASI ================= -->
   <main class="sahifa" id="sahifa-bilim" hidden>
     <header class="sarlavha">
@@ -331,9 +344,9 @@ Manzil: Toshkent, Chilonzor tumani."></textarea>
 
 <div class="bildirishnomalar" id="bildirishnomalar" aria-live="assertive"></div>
 
-<script src="/static/app.js?v=11"></script>
-<script src="/static/crm.js?v=11"></script>
-<script src="/static/mahsulot.js?v=11"></script>
-<script src="/static/hisobot.js?v=11"></script>
+<script src="/static/app.js?v=12"></script>
+<script src="/static/crm.js?v=12"></script>
+<script src="/static/mahsulot.js?v=12"></script>
+<script src="/static/hisobot.js?v=12"></script>
 </body>
 </html>

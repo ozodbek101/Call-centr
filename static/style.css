@@ -617,7 +617,7 @@ kbd {
   .sahna-izoh { display: none; }
   .yozish { flex-wrap: wrap; }
   .yozish input[type="text"] { flex-basis: 100%; }
-  #sahifa-tarix, #sahifa-bilim, #sahifa-mijozlar, #sahifa-murojaatlar, #sahifa-mahsulotlar, #sahifa-hisobot { padding: 20px 16px; }
+  #sahifa-tarix, #sahifa-bilim, #sahifa-mijozlar, #sahifa-murojaatlar, #sahifa-mahsulotlar, #sahifa-hisobot, #sahifa-crm { padding: 20px 16px; }
   .menyu .uzun { display: none; }
   .menyu .qisqa { display: inline; }
   .menyu { justify-content: space-between; min-width: 0; overflow-x: auto; scrollbar-width: none; }
@@ -643,3 +643,10 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------- CRM Ombor & Qo'ng'iroq audiosi ---------- */
+#sahifa-crm { padding: 32px 36px; display: flex; flex-direction: column; height: 100vh; gap: 16px; }
+#sahifa-crm .sarlavha { margin-bottom: 0; }
+.crm-freym { flex: 1; width: 100%; min-height: 540px; border: 1px solid var(--chiziq); border-radius: var(--r-orta); background: var(--oq); }
+.tarix-audio { padding: 14px 22px 0; }
+.tarix-audio audio { width: 100%; height: 38px; border-radius: var(--r-kichik); }

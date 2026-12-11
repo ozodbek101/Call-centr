@@ -45,6 +45,9 @@ KADR_S = 0.02
 # Live: AI ovozi internetdan bo'lak-bo'lak, ba'zan notekis keladi. Gap boshida shuncha ovoz yig'ib,
 # keyin eshittiramiz — aks holda bo'laklar orasida so'z uzilib qoladi.
 BUFER_MS = int(os.getenv("TELEFON_BUFER_MS", "240"))
+# Suhbat yozuvi: mijoz va AI ovozi vaqt bo'yicha mos, stereo WAV (chap — mijoz, o'ng — AI)
+MAKS_YOZUV_NAMUNA = 8000 * 60 * 15   # 15 daqiqa
+YOZUV_KUN = int(os.getenv("YOZUV_KUN", "90"))  # shundan eski yozuvlar o'chiriladi (0 — o'chirilmaydi)
 BUFER_KUT_S = 0.6        # ovoz juda sekin kelsa ham bundan ortiq kutmaymiz
 JIMLIK_S = 10.0          # mijoz shuncha jim qolsa, operator "Meni eshityapsizmi?" deydi
 AKS_KARRA = 0.35         # karnay aks-sadosi operator ovozining ko'pi bilan shuncha qismi deb hisoblanadi
@@ -261,6 +264,8 @@ class TelefonQongiroq(Qongiroq):
         self._uzilishlar = 0             # AI gapi o'rtasida ovoz tugab qolgan marta
         self._uzilish_ms = 0.0
         self._kechikkan_kadrlar = 0      # ijrochi tsikli 40 ms dan ko'p kechikkan marta
+        self._yozuv_t0 = time.monotonic()
+        self._izlar = {"mijoz": array.array("h"), "ai": array.array("h")}
         self._chiqish_rms: collections.deque[float] = collections.deque(maxlen=AKS_KADRLAR)  # yuborilgan ovoz
 
     async def kadr_yubor(self, pcm: bytes) -> None:
@@ -359,6 +364,51 @@ class TelefonQongiroq(Qongiroq):
             x = data.get("xabar") or {}
             log.info("Telefon #%d %s: %s", self.id, x.get("rol"), x.get("matn"))
 
+    # --- Suhbat yozuvi ---------------------------------------------------------------
+    # Asosiy klass ovozlarni kelish tartibida ketma-ket yozadi: telefonda mijozning uzluksiz
+    # oqimi orasiga AI ovozi bo'lak-bo'lak tushib qolardi. Telefonda ikkala ovoz alohida iz
+    # bo'lib, devor soati bo'yicha joylashtiriladi.
+
+    def yozuv_qosh(self, *_) -> None:
+        pass
+
+    def yozuv_24k_qosh(self, *_) -> None:
+        pass
+
+    def yozuv_wav_qosh(self, *_) -> None:
+        pass
+
+    def _iz_qosh(self, iz: str, pcm: bytes) -> None:
+        a = self._izlar[iz]
+        if len(a) >= MAKS_YOZUV_NAMUNA:
+            return
+        s = array.array("h", pcm[: len(pcm) // 2 * 2])
+        boshi = int((time.monotonic() - self._yozuv_t0) * HZ) - len(s)  # shu bo'lak boshlanishi kerak bo'lgan joy
+        if boshi - len(a) > HZ // 50:  # 20 ms dan ko'p orqada (paket yo'qolgan, ovoz kelmagan): jimlik
+            a.extend(array.array("h", bytes(2 * (boshi - len(a)))))
+        a.extend(s)
+
+    def yozuvni_saqla(self) -> None:
+        m, a = self._izlar["mijoz"], self._izlar["ai"]
+        n = max(len(m), len(a))
+        if n < HZ // 10:
+            return
+        for iz in (m, a):
+            iz.extend(array.array("h", bytes(2 * (n - len(iz)))))
+        stereo = array.array("h", bytes(4 * n))
+        stereo[0::2], stereo[1::2] = m, a
+        try:
+            db.YOZUV_PAPKA.mkdir(parents=True, exist_ok=True)
+            with wave.open(str(db.YOZUV_PAPKA / f"{self.id}.wav"), "wb") as w:
+                w.setnchannels(2)
+                w.setsampwidth(2)
+                w.setframerate(HZ)
+                w.writeframes(stereo.tobytes())
+        except Exception as e:
+            log.warning("Telefon #%d: audio yozuvi saqlanmadi: %s", self.id, e)
+        if YOZUV_KUN:
+            db.eski_yozuvlarni_ochir(YOZUV_KUN)
+
     async def audio_yubor(self, audio: bytes, n: int) -> None:
         if n <= self.bekor_n:
             return
@@ -417,7 +467,9 @@ class TelefonQongiroq(Qongiroq):
                 del self.ijro[:KADR_BAYT]
                 s = array.array("h", kadr[: len(kadr) // 2 * 2])
                 self._chiqish_rms.append(math.sqrt(sum(x * x for x in s) / len(s)) if s else 0.0)
-                await self.kadr_yubor(kadr.ljust(KADR_BAYT, b"\0"))
+                kadr = kadr.ljust(KADR_BAYT, b"\0")
+                self._iz_qosh("ai", kadr)
+                await self.kadr_yubor(kadr)
                 if not self.ijro:
                     self.oxirgi_faollik = time.monotonic()
                     self._oqimda = False
@@ -425,6 +477,7 @@ class TelefonQongiroq(Qongiroq):
                         self._uzilish_boshi = time.monotonic()
             else:
                 self._chiqish_rms.append(0.0)
+                self._iz_qosh("ai", jim_kadr)
                 if not self.ijro and not (self.live and self.live.gapiryapti):
                     self._uzilish_boshi = None
                     self._ovoz_hisoboti()
@@ -480,6 +533,7 @@ class TelefonQongiroq(Qongiroq):
 
     async def kadr_keldi(self, pcm: bytes) -> None:
         """Mijozdan kelgan 8 kHz PCM bo'lagi: gap boshlanishi va tugashini kuzatadi."""
+        self._iz_qosh("mijoz", pcm)
         if self.live and live.QOLDA:  # Live: gap chegarasini o'zimiz aniqlab, faqat nutqni yuboramiz
             await self._live_kadr(pcm)
             return
@@ -605,6 +659,7 @@ class TelefonQongiroq(Qongiroq):
             for suhbat in self._live_suhbatlar:
                 await suhbat.yopish()
             if db.qongiroq_tugat(self.id, self.yakun_sababi or "mijoz_qoydi"):
+                await asyncio.to_thread(self.yozuvni_saqla)
                 log.info("Telefon #%d yakunlandi, AI tahlili boshlandi", self.id)
                 avto_tahlilni_boshla(self.id)
 

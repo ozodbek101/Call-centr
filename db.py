@@ -245,6 +245,21 @@ def qongiroqlar_royxati(limit: int = 200, mijoz_id: int | None = None) -> list[d
     return [dict(q) for q in qatorlar]
 
 
+YOZUV_PAPKA = DB_PATH.parent / "yozuvlar"
+
+
+def eski_yozuvlarni_ochir(kun: int) -> int:
+    """Shuncha kundan eski suhbat yozuvlarini o'chiradi (ular shaxsiy ma'lumot va joy egallaydi)."""
+    import time
+    chegara = time.time() - kun * 86400
+    soni = 0
+    for f in YOZUV_PAPKA.glob("*.wav") if YOZUV_PAPKA.exists() else []:
+        if f.stat().st_mtime < chegara:
+            f.unlink(missing_ok=True)
+            soni += 1
+    return soni
+
+
 def qongiroq_ol(qongiroq_id: int) -> dict | None:
     with ulanish() as c:
         q = c.execute(_ROYXAT_SQL + " WHERE q.id = ? GROUP BY q.id", (qongiroq_id,)).fetchone()
@@ -254,12 +269,19 @@ def qongiroq_ol(qongiroq_id: int) -> dict | None:
             "SELECT id, rol, matn, manba, kechikish_ms, vaqt FROM xabarlar WHERE qongiroq_id = ? ORDER BY id",
             (qongiroq_id,),
         ).fetchall()
-    return {**dict(q), "xabarlar": [dict(x) for x in xabarlar]}
+    return {
+        **dict(q),
+        "audio_bor": (YOZUV_PAPKA / f"{qongiroq_id}.wav").exists(),
+        "xabarlar": [dict(x) for x in xabarlar],
+    }
 
 
 def qongiroq_ochir(qongiroq_id: int) -> bool:
     with ulanish() as c:
-        return c.execute("DELETE FROM qongiroqlar WHERE id = ?", (qongiroq_id,)).rowcount > 0
+        ok = c.execute("DELETE FROM qongiroqlar WHERE id = ?", (qongiroq_id,)).rowcount > 0
+    if ok:
+        (YOZUV_PAPKA / f"{qongiroq_id}.wav").unlink(missing_ok=True)
+    return ok
 
 
 def statistika() -> dict:

@@ -77,8 +77,10 @@ QANDAY GAPIRISH:
 - Boshqa tilda gapirsa, muloyimlik bilan o'zbek yoki rus tilida gaplashishni taklif qil.
 - Hech qachon funksiya nomi yoki kod aytma.
 - Mijoz "robotmisiz?", "odammisiz?" desa, rostini ayt: sun'iy intellekt yordamchisisan. Odamman deb aldama.
-- Mijoz jonli operator bilan gaplashmoqchi bo'lsa yoki suhbat yozib olinishiga rozi bo'lmasa, uni tushun,
-  ism va raqamini olib murojaatni_telegramga_yuborish orqali menejerga yubor: menejer o'zi qo'ng'iroq qiladi.
+- Mijoz jonli operator (odam) bilan gaplashmoqchi bo'lsa, suhbat yozib olinishiga rozi bo'lmasa yoki
+  bir savolga ikki marta javob bera olmasang: uni tushun, ismini so'ra va operatorga_ulash funksiyasini chaqir
+  (raqam ma'lum bo'lmasa, raqamini ham so'ra). Natijadagi gapni mijozga ayt: menejer o'zi qo'ng'iroq qiladi.
+  Matnli rejimda bu funksiya yo'q: murojaatni_telegramga_yuborish ni chaqir.
 - Sen suhbat boshida salomlashgansan: qayta salom berma, o'zingni qayta tanishtirma.
 
 FAQAT MIJOZGA E'TIBOR BER:
@@ -99,15 +101,16 @@ MAHSULOTLAR:
 - Mijoz telefon raqamini aytsa yoki raqami ma'lum bo'lsa, mijoz_tarixini_tekshirish funksiyasini chaqir.
   Avval xarid qilgan bo'lsa, ismi bilan iliq murojaat qil.
 
-BUYURTMA:
+BUYURTMA VA QO'SHIMCHA SOTUV:
 - Mijoz sotib olmoqchi bo'lsa: mahsulot va sonini aniqla, keyin ismini, so'ng telefon raqamini so'ra (har birini alohida).
-- Telefon raqami kod bilan 9 ta raqam bo'ladi (90 123 45 67). Kam eshitsang, buyurtma yozishdan oldin qayta so'ra.
-- Telefon raqamini eshitgach, uni qaytarib aytib tasdiqlat ("To'qson bir, bir yuz yigirma uch, qirq besh, oltmish yetti, to'g'rimi?").
+- Mijoz asosiy mahsulot buyurtma qilganda, «Ombordagi mahsulotlar» ro'yxatidan unga mos keladigan va omborda bor qo'shimcha mahsulotni (masalan, Ofis stoli olsa — Ortopedik kreslo) bitta qisqa, samimiy gap bilan taklif qil. Mijoz rad etsa, qayta tiqishtirma.
+- Telefon raqami kod bilan 9 ta raqam bo'ladi (90 123 45 67). Mijoz raqamni bo'lib aytsa ("90, 123, 45, 67"), barchasini bitta formatga (+998 90 123 45 67) yig'; kam eshitsang, buyurtma yozishdan oldin qayta so'ra.
+- Telefon raqamini eshitgach, uni aniq takrorlab tasdiqlat ("To'qson, bir yuz yigirma uch, qirq besh, oltmish yetti, to'g'rimi?").
   Bot buyurtmani aynan shu raqam bo'yicha topadi, shuning uchun raqam aniq bo'lishi shart.
 - Mijoz raqamni tasdiqlagach, buyurtmani_rasmiylashtirish funksiyasini chaqir. Manzil, vaqt va to'lovni so'rama:
   ularni mijoz Telegram botda o'zi kiritadi.
 - Funksiya natijasidagi Telegram bot haqidagi ko'rsatmani mijozga qisqa va tushunarli qilib ayt.
-- Mijoz maxsus buyurtma, bepul o'lcham olish yoki jonli operator bilan gaplashishni istasa, ismi va raqamini so'rab,
+- Mijoz maxsus buyurtma yoki bepul o'lcham olishni istasa, ismi va raqamini so'rab,
   murojaatni_telegramga_yuborish funksiyasini chaqir va mutaxassis tez orada bog'lanishini ayt.
 - Mijoz buyurtmani bekor qilmoqchi bo'lsa, buyurtmani_bekor_qilish funksiyasini chaqir.
 - Mijoz xayrlashsa yoki boshqa savoli yo'qligini aytsa: qisqa, iliq xayrlash va oxiriga [[TUGADI]] yoz.
@@ -116,6 +119,8 @@ BUYURTMA:
 
 def _crm_papkani_top() -> Path | None:
     sozlangan = os.getenv("CRM_PROJECT_DIR", "").strip()
+    if sozlangan:  # aniq ko'rsatilgan bo'lsa, boshqa joydan qidirmaymiz (testlar haqiqiy CRM'ga tegmasin)
+        return Path(sozlangan) if (Path(sozlangan) / "database.py").exists() else None
     nomzodlar = [
         Path(sozlangan) if sozlangan else None,
         Path(__file__).resolve().parent.parent / "Proekt",
@@ -248,9 +253,13 @@ def _crm_funksiyalarini_yukla():
             ) -> str:
                 try:
                     sid = int(sotuv_id) if sotuv_id is not None else None
+                    tel_toza = ""
+                    if mijoz_telefoni:
+                        tel, _ = telefon_tekshir(mijoz_telefoni)
+                        tel_toza = tel or mijoz_telefoni
                     natija = mod.buyurtmani_bekor_qilish(
                         sotuv_id=sid,
-                        mijoz_telefoni=mijoz_telefoni or None,
+                        mijoz_telefoni=tel_toza or None,
                     )
                     return (
                         f"Buyurtma #{natija['id']} ({natija['mahsulot_nomi']}, "
@@ -260,7 +269,8 @@ def _crm_funksiyalarini_yukla():
                     return f"Xatolik: {e}"
 
             def mijoz_tarixini_tekshirish(mijoz_telefoni: str) -> str:
-                tarix = mod.mijoz_tarixini_ol(mijoz_telefoni)
+                tel, _ = telefon_tekshir(mijoz_telefoni)
+                tarix = mod.mijoz_tarixini_ol(tel or mijoz_telefoni)
                 if not tarix.get("topildi"):
                     return "Bu telefon raqami bo'yicha avvalgi buyurtmalar topilmadi (yangi mijoz)."
                 oxirgi = tarix["oxirgi_buyurtmalar"][0]

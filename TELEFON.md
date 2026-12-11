@@ -89,6 +89,46 @@ Panelning «Hisobot» sahifasida quyidagilar ko'rinadi:
 - qo'ng'iroq qanday tugagani;
 - buyurtmasiz tugagan qo'ng'iroqlar va AI'ning oxirgi gapi: mijoz qayerda yo'qotilayotganini shundan ko'rasiz.
 
+## Suhbat yozuvlari
+
+Har bir telefon qo'ng'iroq'i `data/yozuvlar/<raqam>.wav` ga yoziladi. Faylda chap kanalda mijoz,
+o'ng kanalda AI eshitiladi. Ovozlar vaqt bo'yicha mos keladi, ya'ni yozuv mijoz eshitgan suhbatning aynan o'zi.
+Yozuvni panelning «Suhbatlar tarixi» sahifasida tinglaysiz.
+
+90 kundan eski yozuvlar avtomatik o'chiriladi (`YOZUV_KUN`). Yozuvlarda shaxsiy ma'lumot bor,
+shuning uchun ular git'ga tushmaydi.
+
+## Jonli operator
+
+Mijoz «odam bilan gaplashmoqchiman» desa, suhbat yozib olinishiga rozi bo'lmasa yoki AI bir savolga
+ikki marta javob bera olmasa, AI shunday qiladi:
+
+- mijozning ismi va raqamini aniqlaydi;
+- menejerga Telegram'da (`TELEGRAM_CHAT_ID`) mijoz raqami, sababi va suhbatning oxirgi gaplarini yuboradi;
+- panelning «Murojaatlar» sahifasida bugungi muddat bilan murojaat ochadi;
+- mijozga menejer qachon qo'ng'iroq qilishini aytadi: ish vaqtida «15 daqiqa ichida», kechqurun «ertaga soat 9:00 dan keyin»
+  (`OPERATOR_ISH_VAQTI`, `OPERATOR_JAVOB_DAQIQA`).
+
+Qo'ng'iroqni menejer telefoniga to'g'ridan-to'g'ri ulash hali yo'q. Buning uchun server, Asterisk va menejer
+uchun SIP liniya kerak. Shular tayyor bo'lganda qo'shiladi.
+
+## Testlar
+
+```bash
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m pytest
+```
+
+Testlar 1 soniyadan kam vaqtda o'tadi. Ular internetsiz ishlaydi, haqiqiy bazalarga tegmaydi va hech kimga
+xabar yubormaydi: har safar vaqtinchalik baza va CRM nusxasi (`../Proekt/database.py`) ishlatiladi.
+
+Gemini bilan haqiqiy qo'ng'iroq testi ham bor. U salom, javob tezligi, xayrlashuv, operator so'rovi va yozuvni
+tekshiradi. Bitta ishga tushirish bir necha sent turadi:
+
+```bash
+SADO_JONLI=1 .venv/bin/python -m pytest -m jonli
+```
+
 ## Kerakli narsalar
 
 | Nima | Izoh |

@@ -19,7 +19,10 @@ import json
 import logging
 import os
 import re
+import sqlite3
+import tempfile
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import httpx
 from dotenv import dotenv_values
@@ -36,6 +39,14 @@ MENEJER_SOAT = int(os.getenv("MENEJER_ESLATMA_SOAT", "24"))     # shundan keyin 
 # Shuncha soat tasdiqlanmagan buyurtma avtomatik bekor qilinadi, mahsulot omborga qaytadi (0 — o'chiq)
 BEKOR_SOAT = int(os.getenv("BEKOR_SOAT", "72"))
 ESLATMA_CHEGARA_SOAT = 72                                       # bundan eski buyurtmalar uchun eslatma yuborilmaydi
+BACKUP_SOAT = int(os.getenv("BACKUP_SOAT", "22"))               # har kuni kechqurun SQLite zaxira nusxasi (0-23, -1 o'chiq)
+
+MENEJER_HOLATLARI = {
+    "tasdiqlangan": "✅ Tasdiqlandi",
+    "yolda": "🚚 Yo'lda",
+    "yetkazildi": "📦 Yetkazildi",
+    "bekor_qilindi": "❌ Bekor qilindi",
+}
 
 HOLAT_MATNI = {
     "yangi": "🆕 qabul qilindi, tasdiqlashingiz kutilmoqda",
@@ -312,6 +323,12 @@ class Bot:
             # TELEGRAM_CHAT_ID ni bilish uchun: shaxsiy chatda yoki guruhda /id yozilsa
             await self.yubor(m["chat"]["id"], f"Bu chat ID: <code>{m['chat']['id']}</code>")
             return
+        if (m.get("text") or "").split("@")[0].strip() == "/backup":
+            if self.admin_chat and str(m["chat"]["id"]) == str(self.admin_chat):
+                await self.zaxira_yubor(m["chat"]["id"])
+            else:
+                await self.yubor(m["chat"]["id"], "Bu buyruq faqat menejer (admin) uchun.")
+            return
         if m.get("chat", {}).get("type") != "private":
             return
         chat = m["chat"]["id"]
@@ -411,6 +428,9 @@ class Bot:
         except Exception:
             pass
         qism = (cq.get("data") or "").split(":")
+        if qism[0] == "adm" and len(qism) == 3 and qism[2].isdigit():
+            await self.menejer_tugma(cq, chat, qism[1], int(qism[2]))
+            return
         mijoz = _mijoz(chat)
         if len(qism) < 2 or not mijoz or not qism[1].isdigit():
             return
@@ -546,6 +566,86 @@ class Bot:
         if self.admin_chat:
             await self.yubor(self.admin_chat, matn)
 
+    async def menejer_tugma(self, cq: dict, chat: int, holat: str, sotuv_id: int) -> None:
+        if not self.admin_chat or str(chat) != str(self.admin_chat):
+            await self.yubor(chat, "Bu tugmalar faqat menejer uchun.")
+            return
+        if holat not in MENEJER_HOLATLARI:
+            return
+        try:
+            if holat == "bekor_qilindi":
+                _crm().buyurtmani_bekor_qilish(sotuv_id=sotuv_id)
+            else:
+                _crm().buyurtma_holatini_ozgartir(sotuv_id, holat)
+        except ValueError as e:
+            await self.yubor(chat, f"⚠️ Buyurtma #{sotuv_id}: {_e(e)}")
+            return
+        b = _sotuv(sotuv_id)
+        if not b:
+            return
+        tugmalar = None
+        if holat not in ("yetkazildi", "bekor_qilindi"):
+            tugmalar = {"inline_keyboard": [
+                [{"text": "✅ Tasdiqlash", "callback_data": f"adm:tasdiqlangan:{sotuv_id}"},
+                 {"text": "🚚 Yo'lda", "callback_data": f"adm:yolda:{sotuv_id}"}],
+                [{"text": "📦 Yetkazildi", "callback_data": f"adm:yetkazildi:{sotuv_id}"},
+                 {"text": "❌ Bekor qilish", "callback_data": f"adm:bekor_qilindi:{sotuv_id}"}],
+            ]}
+        matn = f"{MENEJER_HOLATLARI[holat]} — <b>Buyurtma #{sotuv_id}</b>\n\n{_karta(b)}"
+        msg_id = cq.get("message", {}).get("message_id")
+        if msg_id:
+            try:
+                p = {"chat_id": chat, "message_id": msg_id, "text": matn, "parse_mode": "HTML"}
+                if tugmalar:
+                    p["reply_markup"] = tugmalar
+                await self.api("editMessageText", **p)
+                return
+            except Exception as e:
+                log.warning("Telegram: xabar tahrirlanmadi: %s", e)
+        await self.yubor(chat, matn, reply_markup=tugmalar)
+
+    async def zaxira_yubor(self, chat_id: int | str) -> None:
+        bazalar = [("call_center.db", db.DB_PATH)]
+        crm_db = getattr(_crm(), "DB_PATH", None) or (services.CRM_PAPKA / "crm_ombor.db" if services.CRM_PAPKA else None)
+        if crm_db:
+            bazalar.append(("crm_ombor.db", Path(crm_db)))
+        sana_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+        yuborildi = 0
+        for nom, yol in bazalar:
+            if not yol.exists():
+                continue
+            with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tmp:
+                tmp_yol = Path(tmp.name)
+            try:
+                with sqlite3.connect(yol) as src, sqlite3.connect(tmp_yol) as dst:
+                    src.backup(dst)
+                await self.api(
+                    "sendDocument",
+                    _fayl=("document", f"{datetime.now().strftime('%Y%m%d')}_{nom}", tmp_yol.read_bytes()),
+                    chat_id=chat_id,
+                    caption=f"💾 Zaxira nusxa: <b>{nom}</b> ({sana_str})",
+                    parse_mode="HTML",
+                )
+                yuborildi += 1
+            except Exception as e:
+                log.warning("Telegram zaxira nusxa xatosi (%s): %s", nom, e)
+            finally:
+                tmp_yol.unlink(missing_ok=True)
+        if not yuborildi:
+            await self.yubor(chat_id, "Zaxira nusxa olish uchun baza fayli topilmadi.")
+
+    async def kunlik_zaxira(self) -> None:
+        if BACKUP_SOAT < 0 or not self.admin_chat:
+            return
+        hozir = datetime.now()
+        if hozir.hour < BACKUP_SOAT:
+            return
+        kalit = f"backup:{hozir.strftime('%Y-%m-%d')}"
+        if _eslatildi(0, kalit):
+            return
+        _eslatma_saqla(0, kalit)
+        await self.zaxira_yubor(self.admin_chat)
+
     # --- CRM'dagi o'zgarishlarni kuzatish ---
 
     async def kuzat(self) -> None:
@@ -559,6 +659,10 @@ class Bot:
                 await self.eslatmalar()
             except Exception:
                 log.exception("Telegram: eslatmalarni yuborishda xato")
+            try:
+                await self.kunlik_zaxira()
+            except Exception:
+                log.exception("Telegram: kunlik zaxira nusxada xato")
 
     def _bot_havolasi(self) -> str:
         nom = services.TELEGRAM_BOT.get("username", "")
@@ -649,6 +753,21 @@ class Bot:
                     await self.yubor(m["chat_id"], f"💳 Buyurtma #{b['id']} uchun to'lov qabul qilindi. Rahmat!")
 
 
+FAOL: Bot | None = None  # ishlab turgan bot: boshqa modullar menejerga xabar yuborishi uchun
+
+
+async def menejerga(matn: str) -> bool:
+    """Menejer chatiga (TELEGRAM_CHAT_ID) xabar. Bot ishlamasa yoki chat sozlanmagan bo'lsa — False."""
+    if not FAOL or not FAOL.admin_chat:
+        return False
+    try:
+        await FAOL.admin(matn)
+        return True
+    except Exception as e:
+        log.warning("Telegram: menejerga xabar yuborilmadi: %s", e)
+        return False
+
+
 def ishga_tushir() -> asyncio.Task | None:
     """Token bo'lsa, botni fon vazifasi sifatida ishga tushiradi."""
     if os.getenv("TELEGRAM_BOT", "1").strip() == "0":
@@ -658,4 +777,6 @@ def ishga_tushir() -> asyncio.Task | None:
         if token:
             log.warning("Telegram bot: CRM bazasi topilmadi, bot ishga tushmadi")
         return None
-    return asyncio.create_task(Bot(token, _sozlama("TELEGRAM_CHAT_ID")).ishla())
+    global FAOL
+    FAOL = Bot(token, _sozlama("TELEGRAM_CHAT_ID"))
+    return asyncio.create_task(FAOL.ishla())
